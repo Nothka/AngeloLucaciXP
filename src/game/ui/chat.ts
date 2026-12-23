@@ -27,7 +27,7 @@ export class Chat {
 
   constructor() {
     this.log = h("div.bv-chat-log");
-    this.input = h("input.bv-chat-input.bv-text.bv-hidden", { maxlength: 256, spellcheck: "false", autocomplete: "off" });
+    this.input = h("input.bv-chat-input.bv-text.bv-hidden", { maxlength: 256, enterkeyhint: "send", autocapitalize: "off", spellcheck: "false", autocomplete: "off" });
     this.el = h("div.bv-chat", {}, this.log, this.input);
     this.input.addEventListener("keydown", (e) => {
       e.stopPropagation();

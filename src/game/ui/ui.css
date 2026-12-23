@@ -1236,3 +1236,244 @@ body {
   cursor: pointer;
 }
 .bv-redstone-link:hover { color: #cc2115; text-decoration: underline; }
+
+/* Touch gameplay. Keep browser scrolling available inside menu lists. */
+.bv-touch-mode {
+  --touch-edge: max(10px, env(safe-area-inset-bottom));
+  --touch-pad: clamp(46px, 13vmin, 66px);
+  --touch-base: var(--touch-edge);
+  --touch-ui: min(2.25px, 100vw / 190, max(1.7px, 100dvh / 180));
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.bv-world, .bv-touch-controls, .bv-touch-btn, .bv-panel, .bv-hotbar {
+  touch-action: none;
+}
+
+.bv-touch-mode .bv-layer.bv-hud > .bv-hotbar {
+  pointer-events: auto;
+}
+
+.bv-touch-mode :is(.bv-hotbar, .bv-xp, .bv-vitals) {
+  --s: var(--touch-ui);
+  margin-bottom: var(--touch-edge);
+}
+
+.bv-touch-mode .bv-held-name {
+  bottom: calc(var(--touch-edge) + var(--touch-ui) * 49);
+}
+
+.bv-touch-mode .bv-hint-bar {
+  bottom: calc(var(--touch-edge) + var(--touch-ui) * 56);
+  padding: 0 16px;
+  text-shadow: 1px 2px 1px #14130e, 0 0 4px #14130e;
+  font-size: clamp(11px, 3.2vmin, 17px);
+  line-height: 1.3;
+}
+
+.bv-touch-mode .bv-panel, .bv-touch-mode .bv-cursor-item {
+  --s: min(3px, 100vw / 196, 100dvh / 207);
+}
+
+.bv-touch-mode .bv-tooltip {
+  display: none;
+}
+
+/* Park the carried stack outside the grid so it never hides the next slot. */
+.bv-touch-mode .bv-cursor-item:not(:empty) {
+  left: 12px !important;
+  top: 12px !important;
+  transform: none;
+  width: 36px;
+  height: 36px;
+  background: #191714bb;
+  box-shadow: 0 0 0 4px #191714bb;
+}
+
+.bv-touch-mode .bv-cursor-item:not(:empty)::after {
+  content: attr(data-name);
+  position: absolute;
+  top: 44px;
+  width: min(24vw, 146px);
+  font-size: 12px;
+  text-shadow: 1px 2px #161412;
+}
+
+.bv-touch-btn, .bv-stick, .bv-stick-thumb {
+  box-sizing: border-box;
+  background: rgb(25 24 24 / 56%);
+  color: #fffaf0;
+  border: 2px solid rgb(17 15 13 / 80%);
+  box-shadow: inset 2px 2px rgb(255 255 255 / 55%), inset -2px -2px rgb(0 0 0 / 40%);
+  border-radius: 7px;
+}
+
+.bv-touch-btn {
+  display: grid;
+  place-items: center;
+  width: var(--touch-pad);
+  height: var(--touch-pad);
+  padding: 0;
+}
+
+.bv-touch-btn svg {
+  width: 55%;
+  filter: drop-shadow(2px 2px #191713);
+  pointer-events: none;
+}
+
+.bv-touch-btn:is(.is-pressed, :active), .bv-stick.is-pressed .bv-stick-thumb {
+  color: var(--bv-accent);
+  background: rgb(85 64 30 / 85%);
+  box-shadow: inset 0 0 0 2px var(--bv-accent);
+}
+
+.bv-touch-toolbar, .bv-touch-pad {
+  position: absolute;
+  display: grid;
+  gap: 8px;
+}
+
+.bv-touch-toolbar {
+  top: max(8px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  grid-auto-flow: column;
+  --touch-pad: 44px;
+}
+
+.bv-touch-close {
+  position: absolute;
+  top: max(8px, env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right));
+  --touch-pad: 44px;
+  z-index: 12;
+}
+
+.bv-touch-pad {
+  bottom: calc(var(--touch-base) + 10px);
+  right: max(4vw, env(safe-area-inset-right));
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.bv-stick {
+  position: absolute;
+  bottom: var(--touch-base);
+  left: max(4vw, env(safe-area-inset-left));
+  width: calc(2.55 * var(--touch-pad));
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgb(25 24 24 / 35%);
+}
+
+.bv-stick::before, .bv-stick::after {
+  content: "";
+  position: absolute;
+  width: 86%;
+  height: 8%;
+  background: rgb(255 255 255 / 52%);
+  clip-path: polygon(0 50%, 8% 0, 8% 100%, 0 50%, 92% 50%, 92% 0, 100% 50%, 92% 100%, 92% 50%);
+}
+
+.bv-stick::after { transform: rotate(90deg); }
+.bv-stick-thumb {
+  width: 40%;
+  aspect-ratio: 1;
+  background: rgb(218 213 201 / 78%);
+  border-radius: 50%;
+  z-index: 1;
+}
+
+.bv-touch-mode .bv-chat.is-open {
+  top: 8px;
+  left: 8px;
+  width: calc(100% - 72px);
+  bottom: auto;
+  display: flex;
+  flex-direction: column-reverse;
+}
+
+.bv-touch-mode .bv-chat-input {
+  font-size: 16px;
+  line-height: 36px;
+}
+
+.bv-touch-mode .bv-chat:not(.is-open) {
+  bottom: calc(var(--touch-base) + var(--touch-pad) * 2.7);
+}
+
+.bv-touch-mode .bv-toasts {
+  --s: min(1.8px, (50vw - 106px) / 160);
+}
+
+@media (orientation: landscape) and (max-width: 830px) {
+  .bv-touch-mode {
+    --touch-base: calc(var(--touch-edge) + var(--touch-ui) * 24);
+  }
+
+  .bv-touch-mode .bv-hint-bar {
+    top: 62px;
+    bottom: auto;
+    padding-inline: 16vw;
+  }
+
+  .bv-touch-mode :is(.bv-xp, .bv-vitals) {
+    --s: min(var(--touch-ui), (90vw - var(--touch-pad) * 5.2) / 182);
+    margin-bottom: calc(var(--touch-base) - var(--s) * 24);
+  }
+}
+
+@media (max-height: 390px) {
+  .bv-touch-mode .bv-map-info, .bv-touch-mode .bv-map-title { display: none; }
+  .bv-touch-mode .bv-trail-map { --map-size: min(13vw, 22vh); }
+}
+
+@media (max-width: 600px) {
+  .bv-touch-mode .bv-toasts { top: 92px; --s: 1.15px; }
+}
+
+@media (max-height: 340px) {
+  .bv-touch-mode .bv-hint-bar { top: 58px; bottom: auto; }
+  .bv-touch-mode .bv-map-legend { display: none; }
+  .bv-touch-mode .bv-menu-buttons { margin-top: 12px; }
+  .bv-touch-mode .bv-menu-buttons .bv-btn { min-height: min(11vh, 34px); }
+}
+
+@media (orientation: portrait) {
+  .bv-touch-mode {
+    --touch-base: calc(var(--touch-edge) + var(--touch-ui) * 50);
+  }
+
+  .bv-touch-mode .bv-held-name {
+    bottom: calc(var(--touch-base) + var(--touch-pad) * 2.8);
+  }
+
+  .bv-touch-mode .bv-cursor-item:not(:empty)::after { top: 8px; left: 48px; width: 55vw; }
+  .bv-touch-mode .bv-trail-map { top: 98px; }
+  .bv-touch-mode .bv-hint-bar { top: 62px; bottom: auto; padding-inline: 10px; }
+  .bv-touch-mode .bv-toasts { top: 98px; --s: min(1.45px, (100vw - 145px) / 164); }
+  .bv-touch-mode .bv-splash { display: none; }
+  .bv-touch-mode .bv-logo { margin-top: 10vh; }
+  .bv-touch-mode .bv-menu-buttons { margin-top: 8vh; }
+  .bv-touch-mode .bv-world-bar .bv-row:first-child { flex-direction: column; }
+  .bv-touch-mode .bv-control-table {
+    height: auto;
+    gap: 12px 8px;
+    grid-template-columns: 39% 57%;
+    width: 96%;
+    margin-bottom: 60px;
+  }
+  .bv-touch-mode .bv-control-table .bv-text { font-size: 12px; line-height: 1.25; }
+
+  @media (min-height: 540px) {
+    .bv-touch-mode .bv-menus :is(.bv-btn, .bv-slider, .bv-input) { min-height: 40px; }
+    .bv-touch-mode .bv-btn { font-size: max(11px, var(--s) * 8); }
+    .bv-touch-mode .bv-input { font-size: 16px; }
+    .bv-touch-mode .bv-input::placeholder { font-size: calc(var(--s) * 8); }
+    .bv-touch-mode .bv-footer { bottom: var(--touch-edge); }
+  }
+}

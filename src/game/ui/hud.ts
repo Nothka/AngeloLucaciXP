@@ -30,7 +30,7 @@ export function renderStack(target: HTMLElement, stack: ItemStack | null) {
 
 export class Hud {
   readonly el: HTMLDivElement;
-  private hotbar: HTMLDivElement;
+  readonly hotbar: HTMLDivElement;
   private selector: HTMLDivElement;
   private slots: HTMLDivElement[] = [];
   private heldName: HTMLDivElement;

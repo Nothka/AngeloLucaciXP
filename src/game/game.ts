@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { Audio } from "./audio/audio";
 import { CHUNK_SIZE, DAY_TICKS, GAME_NAME, GAME_VERSION } from "./config";
 import { Input } from "./input/input";
+import { prefersTouch, TouchControls } from "./input/touch";
 import { WorkerPool } from "./mesher/pool";
 import { seedFromString } from "./noise";
 import type { GameMode } from "./player/player";
@@ -60,7 +61,8 @@ export class Game {
   readonly camera = new THREE.PerspectiveCamera(70, 1, 0.05, 1000);
   readonly input: Input;
   readonly audio = new Audio();
-  readonly settings: Settings = loadSettings();
+  private readonly touch: TouchControls;
+  readonly settings: Settings;
   readonly hud = new Hud();
   private trailMap = new TrailMap();
   readonly menus: Menus;
@@ -96,12 +98,13 @@ export class Game {
   private cpuMs = 0;
 
   constructor(mount: HTMLElement) {
+    const touch = prefersTouch();
+    this.settings = loadSettings(touch);
     this.root = h("div.bv-root");
     mount.append(this.root);
     this.canvas = h("canvas.bv-world");
     this.root.append(this.canvas);
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: false, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.info.autoReset = false;
 
     const textures = getTextures();
@@ -113,7 +116,6 @@ export class Game {
     this.scene.fog = new THREE.Fog(0xffffff, 60, 120);
 
     installUiTextures(this.root);
-    updateGuiScale(this.root);
     setClickSound(() => this.audio.click());
 
     this.menus = new Menus({
@@ -152,7 +154,10 @@ export class Game {
       leaveWorld: () => this.leaveToTitle(),
       setGameMode: (mode) => {
         this.session?.setMode(mode);
-        this.hud.showHint(mode === "creative" ? "Creative: double-tap Space to fly, E for all blocks" : "Survival: mine and craft to get blocks");
+        const creativeHint = this.input.touchMode
+          ? "Double-tap up to fly · Backpack for blocks"
+          : "Creative: double-tap Space to fly, E for all blocks";
+        this.hud.showHint(mode === "creative" ? creativeHint : "Survival: mine and craft to get blocks");
       },
     });
     const game = this;
@@ -175,6 +180,18 @@ export class Game {
     this.hud.visible = false;
 
     this.input = new Input(this.canvas);
+    this.touch = new TouchControls(this.input, this.root, this.canvas, this.hud.hotbar, {
+      pause: () => this.pause(),
+      inventory: () => this.openContainer("inventory"),
+      chat: () => this.openChat(""),
+      close: () => {
+        if (this.state === "container") this.closeContainer();
+        else if (this.state === "chat") this.chat.close();
+      },
+      map: () => this.toggleMap(),
+      changeMode: (touch) => this.setTouchMode(touch),
+    });
+    this.setTouchMode(touch);
     this.input.onLockChange = (locked) => this.onLockChange(locked);
     this.input.onLockError = () => {
       if (this.state === "playing" && !this.input.active) this.hud.showClickToPlay = true;
@@ -213,6 +230,17 @@ export class Game {
   }
 
   /* ---------------------------------------------------------------- setup */
+
+  private setTouchMode(touch: boolean) {
+    this.touch.reset();
+    this.input.touchMode = touch;
+    this.root.classList.toggle("bv-touch-mode", touch);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, touch ? 1.25 : 2));
+    updateGuiScale(this.root);
+    if (touch) this.input.exitLock();
+    if (this.state === "playing") this.hud.showClickToPlay = !this.input.active;
+    this.touch.update(this.state);
+  }
 
   private resize() {
     const w = Math.max(1, this.root.clientWidth || window.innerWidth);
@@ -446,15 +474,21 @@ export class Game {
     if (reason) this.menus.showJoin(`Disconnected: ${reason}`);
   }
 
+  private startControls() {
+    this.hud.showClickToPlay = !this.input.touchMode;
+    if (!this.input.touchMode) this.input.requestLock();
+  }
+
   private enterWorld() {
-    this.hud.showHint("M · Map    B · Mark camp    E · Inventory", 6);
+    this.hud.showHint(this.input.touchMode
+      ? "Swipe to look · Tap to use · Hold to mine"
+      : "M · Map    B · Mark camp    E · Inventory", 6);
     this.menus.hide();
     this.canvas.classList.remove("is-blurred");
     this.hud.visible = true;
     this.state = "playing";
     this.input.captureKeys = true;
-    this.hud.showClickToPlay = true;
-    this.input.requestLock();
+    this.startControls();
   }
 
   private onDeath() {
@@ -472,12 +506,11 @@ export class Game {
 
   private respawn() {
     this.session?.respawn();
-    this.hud.showHint("M · Map shows where you fell", 5);
+    this.hud.showHint(this.input.touchMode ? "Tap the map to find where you fell" : "M · Map shows where you fell", 5);
     this.menus.hide();
     this.state = "playing";
     this.input.captureKeys = true;
-    this.hud.showClickToPlay = true;
-    this.input.requestLock();
+    this.startControls();
   }
 
   private async saveAndQuit() {
@@ -530,8 +563,7 @@ export class Game {
     this.menus.hide();
     this.state = "playing";
     this.input.captureKeys = true;
-    this.hud.showClickToPlay = true;
-    this.input.requestLock();
+    this.startControls();
   }
 
   /**
@@ -544,7 +576,7 @@ export class Game {
     if (document.fullscreenElement) void document.exitFullscreen();
     else {
       const keyboard = (navigator as Navigator & { keyboard?: { lock?(keys: string[]): Promise<void> } }).keyboard;
-      document.documentElement.requestFullscreen().then(() => keyboard?.lock?.(["Escape"])).catch(() => {});
+      document.documentElement.requestFullscreen?.().then(() => keyboard?.lock?.(["Escape"])).catch(() => {});
     }
   }
 
@@ -564,10 +596,7 @@ export class Game {
     this.session?.containerClosed();
     this.state = "playing";
     this.input.captureKeys = true;
-    if (relock) {
-      this.hud.showClickToPlay = true;
-      this.input.requestLock();
-    }
+    if (relock) this.startControls();
   }
 
   /* ---------------------------------------------------------------- chat */
@@ -580,14 +609,14 @@ export class Game {
     this.input.exitLock();
     this.hud.showClickToPlay = false;
     this.chat.open(prefix);
+    if (this.input.touchMode) this.chat.input.focus();
   }
 
   private closeChat() {
     if (this.state !== "chat") return;
     this.state = "playing";
     this.input.captureKeys = true;
-    this.hud.showClickToPlay = true;
-    this.input.requestLock();
+    this.startControls();
   }
 
   private submitChat(text: string) {
@@ -617,7 +646,13 @@ export class Game {
       this.expectUnlock = false;
       return;
     }
-    if (this.state === "playing") this.pause();
+    if (this.state === "playing" && !this.input.touchMode) this.pause();
+  }
+
+  private toggleMap() {
+    this.settings.trailMap = !this.settings.trailMap;
+    this.audio.mapCue(this.settings.trailMap);
+    saveSettings(this.settings);
   }
 
   private onKeyDown(e: KeyboardEvent) {
@@ -664,8 +699,7 @@ export class Game {
     if (plainKey && this.session && (e.code === "KeyM" || e.code === "KeyB")) {
       const session = this.session;
       if (e.code === "KeyM") {
-        this.settings.trailMap = !this.settings.trailMap;
-        this.audio.mapCue(this.settings.trailMap);
+        return this.toggleMap();
       } else {
         if (!session.ready) return;
         if (e.shiftKey) {
@@ -835,6 +869,7 @@ export class Game {
     this.hud.tick(dt);
     this.containers.tick();
     this.chat.tick(dt);
+    this.touch.update(this.state);
     this.input.endFrame();
   }
 

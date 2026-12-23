@@ -390,7 +390,7 @@ export class Session implements NetGame {
           this.hint("dry-farmland", "Seeds only grow with water within 4 blocks of the farmland");
         }
         if (isPiston(id)) this.hint("piston", "Pistons face you · Power the back or sides");
-        if (isRepeater(id)) this.hint("repeater", "Repeaters face away · Right-click to set delay");
+        if (isRepeater(id)) this.hint("repeater", "Repeaters face away · Use to set delay");
         if (isWire(id)) this.hint("wire", "Dust carries power 15 blocks · F3 shows strength");
         // Count a wall torch as a torch (and a lever state as a lever) for achievements.
         const placed = getItem(id) ? id : BLOCKS[id]?.drop ?? id;

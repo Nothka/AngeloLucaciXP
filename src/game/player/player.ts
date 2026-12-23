@@ -55,7 +55,7 @@ export class Player {
   readonly height = PLAYER_HEIGHT;
   private readonly solid: SolidAt;
 
-  constructor(private world: World) {
+  constructor(private world: Pick<World, "getBlock" | "isLoaded">) {
     this.solid = solidTester(world);
   }
 
@@ -98,19 +98,23 @@ export class Player {
     }
     if (this.mode !== "creative") this.flying = false;
 
-    const forward = (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0) - (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0);
-    const strafe = (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) - (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0);
+    const touch = controlsEnabled && input.touchMode;
+    const forward = Number(keys.has("KeyW") || keys.has("ArrowUp"))
+      - Number(keys.has("KeyS") || keys.has("ArrowDown")) - (touch ? input.stickY : 0);
+    const strafe = Number(keys.has("KeyD") || keys.has("ArrowRight"))
+      - Number(keys.has("KeyA") || keys.has("ArrowLeft")) + (touch ? input.stickX : 0);
+    const jumping = keys.has("Space") || (touch && input.pressed.has("Space"));
     this.sneaking = !this.flying && (keys.has("ShiftLeft") || keys.has("ShiftRight"));
     // Not Ctrl: Ctrl+W closes the tab on Windows/Linux, and Control-click is right click on a Mac.
-    const sprintKey = keys.has("AltLeft") || keys.has("AltRight");
+    const sprintKey = (touch && input.stickY < -0.9) || keys.has("AltLeft") || keys.has("AltRight");
     if (forward > 0 && (sprintKey || (controlsEnabled && input.doubleTapped("KeyW"))) && !this.sneaking) this.sprinting = true;
-    if (forward <= 0 || this.sneaking || (this.horizontalCollision && !this.flying)) this.sprinting = false;
+    if (forward <= 0 || (touch && input.stickY !== 0 && !sprintKey) || this.sneaking || (this.horizontalCollision && !this.flying)) this.sprinting = false;
 
     this.accumulator = Math.min(this.accumulator + dt, 0.25);
     while (this.accumulator >= STEP) {
       this.accumulator -= STEP;
       this.prevPos.copy(this.pos);
-      this.step(STEP, forward, strafe, keys.has("Space"), this.sneaking || keys.has("ShiftLeft"));
+      this.step(STEP, forward, strafe, jumping, this.sneaking || keys.has("ShiftLeft"));
     }
   }
 

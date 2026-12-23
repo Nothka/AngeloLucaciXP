@@ -141,6 +141,28 @@ export class InventoryScreen {
 
   private addSlot(ref: SlotRef, x: number, y: number, big = false) {
     const el = h(`div.bv-slot${big ? ".is-big" : ""}` as "div", { style: `left:${px(x)};top:${px(y)}` });
+    el.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse") return;
+      e.preventDefault();
+      if (!e.isPrimary) return;
+      el.setPointerCapture(e.pointerId);
+      const row = this.scroll;
+      const slotHeight = el.getBoundingClientRect().height;
+      let moved = false;
+      el.onpointermove = (ev) => {
+        if (ev.pointerId !== e.pointerId) return;
+        const dy = e.clientY - ev.clientY;
+        if (Math.hypot(ev.clientX - e.clientX, dy) > 9) moved = true;
+        if (moved && ref.kind === "pal") this.scrollTo(row + Math.round(dy / slotHeight));
+      };
+      el.onpointerup = (ev) => {
+        if (ev.pointerId !== e.pointerId || moved) return;
+        this.click(ref, ev.timeStamp - e.timeStamp >= 400 ? 2 : 0, false);
+      };
+      el.onlostpointercapture = (ev) => {
+        if (ev.pointerId === e.pointerId) el.onpointermove = el.onpointerup = null;
+      };
+    });
     el.addEventListener("mousedown", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -540,6 +562,7 @@ export class InventoryScreen {
     if (!this.isOpen) return;
     for (const { el, ref } of this.slotEls.values()) renderStack(el, this.get(ref));
     renderStack(this.cursorEl, this.cursor);
+    this.cursorEl.dataset.name = this.cursor ? getItem(this.cursor.id)?.name ?? "" : "";
     if (this.mode === "inventory") playerPortrait().setArmor(this.host.inventory.armor.map((s) => s?.id ?? 0));
     this.updateTooltip();
   }

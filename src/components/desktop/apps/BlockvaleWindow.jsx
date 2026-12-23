@@ -44,7 +44,8 @@ const BlockvaleWindow = ({
   isMinimized = false,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
-  const [isMaximized, setIsMaximized] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(() => window.matchMedia("(pointer: coarse)").matches);
+  const [fillScreen, setFillScreen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [position, setPosition] = useState(getDefaultPosition);
   const [size, setSize] = useState(getDefaultSize);
@@ -92,11 +93,15 @@ const BlockvaleWindow = ({
       document.exitFullscreen().catch(() => {});
       return;
     }
+    if (fillScreen || !document.fullscreenEnabled) {
+      setFillScreen((prev) => !prev);
+      return;
+    }
     iframeRef.current
       ?.requestFullscreen()
-      .then(() => navigator.keyboard?.lock?.(["Escape"]))
-      .catch(() => {});
-  }, []);
+      .then(() => navigator.keyboard?.lock?.(["Escape"])?.catch(() => {}))
+      .catch(() => setFillScreen((prev) => !prev));
+  }, [fillScreen]);
 
   useEffect(() => {
     const onMessage = (event) => {
@@ -168,7 +173,7 @@ const BlockvaleWindow = ({
 
   return (
     <div
-      className={`window blockvale-window ${isActive ? "" : "is-inactive"} ${isMaximized ? "maximized" : ""}`}
+      className={`window blockvale-window ${isActive ? "" : "is-inactive"} ${isMaximized ? "maximized" : ""} ${fillScreen ? "is-fullscreen" : ""}`}
       style={{
         top: position.y,
         left: position.x,
