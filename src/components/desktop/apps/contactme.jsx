@@ -1,3 +1,4 @@
+import { centerWindow } from "../utils/centerWindow";
 import React, { useEffect, useRef, useState } from "react";
 import contactIcon from "../../../assets/icons/apps/contact.webp";
 import sendIcon from "../../../assets/icons/actions/send.webp";
@@ -11,12 +12,11 @@ import maximizeIcon from "../../../assets/icons/ui/window-controls/Maximize.webp
 import closeIcon from "../../../assets/icons/ui/window-controls/Exit.webp";
 import ResizeHandles from "../ResizeHandles";
 import useWindowResize from "../hooks/useWindowResize";
-import { getDesktopPoint } from "../utils/desktopTransform";
+import useWindowDrag from "../hooks/useWindowDrag";
 import "../../../styles/desktop/window.css";
 import "../../../styles/desktop/apps/contactme.css";
 
 const DEFAULT_SIZE = { width: 540, height: 380 };
-const DEFAULT_POSITION = { x: 160, y: 120 };
 
 const ContactMeWindow = ({
   windowId,
@@ -29,9 +29,8 @@ const ContactMeWindow = ({
   onOpenLinkedIn,
   isActive = true,
 }) => {
-  const [isDragging, setIsDragging] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
-  const [position, setPosition] = useState(DEFAULT_POSITION);
+  const [position, setPosition] = useState(() => centerWindow(DEFAULT_SIZE));
   const [size, setSize] = useState(DEFAULT_SIZE);
   const [fromValue, setFromValue] = useState("");
   const [subjectValue, setSubjectValue] = useState("");
@@ -48,9 +47,6 @@ const ContactMeWindow = ({
   const fileButtonRef = useRef(null);
   const viewMenuRef = useRef(null);
   const viewButtonRef = useRef(null);
-  const dragOffset = useRef({ x: 0, y: 0 });
-  const originalPosition = useRef(DEFAULT_POSITION);
-  const originalSize = useRef(DEFAULT_SIZE);
   const { startResize } = useWindowResize({
     position,
     size,
@@ -62,41 +58,7 @@ const ContactMeWindow = ({
     onFocus: () => onMouseDown(windowId),
   });
 
-  useEffect(() => {
-    if (isMaximized) {
-      originalPosition.current = position;
-      originalSize.current = size;
-      setPosition({ x: 0, y: 0 });
-      setSize({ width: window.innerWidth, height: window.innerHeight - 30 });
-    } else {
-      setPosition(originalPosition.current);
-      setSize(originalSize.current);
-    }
-  }, [isMaximized]);
-
-  const handleMouseDown = (e) => {
-    if (isMaximized || e.button !== 0) return;
-    setIsDragging(true);
-    const point = getDesktopPoint(e);
-    dragOffset.current = {
-      x: point.x - position.x,
-      y: point.y - position.y,
-    };
-    onMouseDown(windowId);
-  };
-
-  const handleMouseUp = () => {
-    setIsDragging(false);
-  };
-
-  const handleMouseMove = (e) => {
-    if (!isDragging) return;
-    const point = getDesktopPoint(e);
-    setPosition({
-      x: point.x - dragOffset.current.x,
-      y: point.y - dragOffset.current.y,
-    });
-  };
+  const handleMouseDown = useWindowDrag(position, setPosition, isMaximized);
 
   const isComposing = Boolean(fromValue || subjectValue || messageValue);
 
@@ -175,13 +137,13 @@ const ContactMeWindow = ({
         temp.select();
         document.execCommand("copy");
         document.body.removeChild(temp);
-      } catch {}
+      } catch { /* Clipboard and caret access may be unavailable. */ }
     }
     requestAnimationFrame(() => {
       target.focus();
       try {
         target.setSelectionRange(selectionStart, selectionStart);
-      } catch {}
+      } catch { /* Clipboard and caret access may be unavailable. */ }
     });
   };
 
@@ -205,7 +167,7 @@ const ContactMeWindow = ({
         temp.select();
         document.execCommand("copy");
         document.body.removeChild(temp);
-      } catch {}
+      } catch { /* Clipboard and caret access may be unavailable. */ }
     }
     requestAnimationFrame(() => {
       target.focus();
@@ -219,7 +181,7 @@ const ContactMeWindow = ({
     if (navigator.clipboard?.readText) {
       try {
         pasteValue = await navigator.clipboard.readText();
-      } catch {}
+      } catch { /* Clipboard and caret access may be unavailable. */ }
     }
     if (!pasteValue) return;
     const { selectionStart, selectionEnd, value } = target;
@@ -232,7 +194,7 @@ const ContactMeWindow = ({
       target.focus();
       try {
         target.setSelectionRange(caret, caret);
-      } catch {}
+      } catch { /* Clipboard and caret access may be unavailable. */ }
     });
   };
 
@@ -253,9 +215,11 @@ const ContactMeWindow = ({
 
     const params = new URLSearchParams();
     if (subject) params.set("subject", subject);
-    if (trimmedMessage) params.set("body", trimmedMessage);
+    const reply = fromValue.trim();
+    const body = [trimmedMessage, reply && `Reply to ${reply}`].filter(Boolean).join("\n\n");
+    if (body) params.set("body", body);
 
-    const query = params.toString();
+    const query = params.toString().replaceAll("+", "%20");
     window.location.href = `mailto:${toAddress}${query ? `?${query}` : ""}`;
   };
 
@@ -295,18 +259,6 @@ const ContactMeWindow = ({
     setIsMaximized(!isMaximized);
     if (onMaximize) onMaximize(windowId);
   };
-
-  useEffect(() => {
-    if (isDragging) {
-      document.addEventListener("mousemove", handleMouseMove);
-      document.addEventListener("mouseup", handleMouseUp);
-    }
-
-    return () => {
-      document.removeEventListener("mousemove", handleMouseMove);
-      document.removeEventListener("mouseup", handleMouseUp);
-    };
-  }, [isDragging]);
 
   return (
     <div
@@ -506,7 +458,7 @@ const ContactMeWindow = ({
         </div>
       </div>
 
-      <div className="contact-status">Compose a message to Angelo.</div>
+      <div className="contact-status">Send Message opens your email app.</div>
 
       <ResizeHandles onResizeStart={startResize} disabled={isMaximized} />
     </div>

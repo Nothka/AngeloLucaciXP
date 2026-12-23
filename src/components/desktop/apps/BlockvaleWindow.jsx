@@ -44,7 +44,8 @@ const BlockvaleWindow = ({
   isMinimized = false,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
-  const [isMaximized, setIsMaximized] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(() => window.matchMedia("(pointer: coarse)").matches);
+  const [fillScreen, setFillScreen] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const [position, setPosition] = useState(getDefaultPosition);
   const [size, setSize] = useState(getDefaultSize);
@@ -86,6 +87,22 @@ const BlockvaleWindow = ({
     setTimeout(finish, SAVE_TIMEOUT_MS);
   }, [isClosing, onClose, postToGame, windowId]);
 
+  // Esc held by the page while fullscreen (Chrome/Edge), so the game can pause and resume on Esc without a click.
+  const toggleFullscreen = useCallback(() => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+      return;
+    }
+    if (fillScreen || !document.fullscreenEnabled) {
+      setFillScreen((prev) => !prev);
+      return;
+    }
+    iframeRef.current
+      ?.requestFullscreen()
+      .then(() => navigator.keyboard?.lock?.(["Escape"])?.catch(() => {}))
+      .catch(() => setFillScreen((prev) => !prev));
+  }, [fillScreen]);
+
   useEffect(() => {
     const onMessage = (event) => {
       if (event.origin !== window.location.origin) return;
@@ -93,10 +110,11 @@ const BlockvaleWindow = ({
       const type = event.data?.type;
       if (type === "blockvale:focus") onMouseDown(windowId);
       else if (type === "blockvale:close") onClose(windowId);
+      else if (type === "blockvale:fullscreen") toggleFullscreen();
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [onClose, onMouseDown, windowId]);
+  }, [onClose, onMouseDown, toggleFullscreen, windowId]);
 
   // Leaving the window (minimise, another window on top) pauses the game.
   useEffect(() => {
@@ -155,7 +173,7 @@ const BlockvaleWindow = ({
 
   return (
     <div
-      className={`window blockvale-window ${isActive ? "" : "is-inactive"} ${isMaximized ? "maximized" : ""}`}
+      className={`window blockvale-window ${isActive ? "" : "is-inactive"} ${isMaximized ? "maximized" : ""} ${fillScreen ? "is-fullscreen" : ""}`}
       style={{
         top: position.y,
         left: position.x,

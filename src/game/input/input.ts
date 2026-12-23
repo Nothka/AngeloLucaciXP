@@ -1,7 +1,7 @@
 export const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 /**
- * Keyboard + mouse state for the game loop. Edge-triggered sets (`pressed`,
+ * Keyboard, mouse and touch state for the game loop. Edge-triggered sets (`pressed`,
  * `clicked`) collect events between frames and are cleared by `endFrame()`.
  */
 export class Input {
@@ -13,6 +13,17 @@ export class Input {
   mouseDY = 0;
   wheel = 0;
   locked = false;
+  /** A browser can refuse pointer lock even after a click. IJKL opts into keyboard aiming. */
+  keyboardLook = false;
+
+  touchMode = false;
+  stickX = 0;
+  stickY = 0;
+
+  get active() {
+    return this.locked || this.keyboardLook || this.touchMode;
+  }
+
   /** False while a menu owns the keyboard; game keys are then ignored. */
   captureKeys = false;
   onLockChange: ((locked: boolean) => void) | null = null;
@@ -42,18 +53,7 @@ export class Input {
         return;
       }
       if (GAME_KEYS.has(e.code) || e.code.startsWith("Digit") || e.code.startsWith("F")) e.preventDefault();
-      if (!e.repeat) {
-        this.pressed.add(e.code);
-        const now = performance.now();
-        const last = this.lastTap.get(e.code) ?? -1e9;
-        if (now - last < 300) {
-          this.doubleTaps.add(e.code);
-          this.lastTap.set(e.code, -1e9);
-        } else {
-          this.lastTap.set(e.code, now);
-        }
-      }
-      this.keys.add(e.code);
+      this.pressKey(e.code, e.repeat);
     });
     on(document, "keyup", (e) => {
       this.keys.delete(e.code);
@@ -68,7 +68,7 @@ export class Input {
       this.mouseDY += e.movementY;
     });
     on(document, "mousedown", (e) => {
-      if (!this.locked) return;
+      if (!this.locked && !(this.keyboardLook && e.target === this.element)) return;
       let button = e.button;
       // macOS convention: Control-click is the secondary click.
       if (IS_MAC && button === 0 && e.ctrlKey) {
@@ -80,6 +80,7 @@ export class Input {
       e.preventDefault();
     });
     on(document, "mouseup", (e) => {
+      if (this.touchMode) return;
       if (e.button === 0 && this.ctrlClick) {
         this.ctrlClick = false;
         this.buttons.delete(2);
@@ -88,7 +89,7 @@ export class Input {
       this.buttons.delete(e.button);
     });
     on(document, "wheel", (e) => {
-      if (!this.locked) return;
+      if (!this.captureKeys || !this.active) return;
       this.wheel += Math.sign(e.deltaY);
     }, { passive: true });
     on(document, "contextmenu", (e) => e.preventDefault());
@@ -96,6 +97,7 @@ export class Input {
       const locked = document.pointerLockElement === this.element;
       if (locked === this.locked) return;
       this.locked = locked;
+      this.keyboardLook = false;
       if (!locked) {
         this.buttons.clear();
         this.keys.clear();
@@ -105,8 +107,23 @@ export class Input {
     on(document, "pointerlockerror", () => this.onLockError?.());
   }
 
+  pressKey(code: string, repeat = false) {
+    if (!repeat) {
+      this.pressed.add(code);
+      const now = performance.now();
+      const last = this.lastTap.get(code) ?? -1e9;
+      if (now - last < 300) {
+        this.doubleTaps.add(code);
+        this.lastTap.set(code, -1e9);
+      } else {
+        this.lastTap.set(code, now);
+      }
+    }
+    this.keys.add(code);
+  }
+
   requestLock() {
-    if (this.locked) return;
+    if (this.locked || this.touchMode) return;
     if (!this.unadjusted) return this.requestPlainLock();
     try {
       const result = this.element.requestPointerLock({ unadjustedMovement: true }) as unknown as Promise<void> | undefined;
@@ -130,6 +147,11 @@ export class Input {
   }
 
   exitLock() {
+    if (this.keyboardLook) {
+      this.keyboardLook = false;
+      this.buttons.clear();
+      this.keys.clear();
+    }
     if (document.pointerLockElement) document.exitPointerLock();
   }
 

@@ -23,9 +23,10 @@ export const px = (n: number) => `calc(var(--s) * ${n})`;
 let currentScale = 2;
 export const guiScale = () => currentScale;
 
-/** Picks an integer GUI scale for the viewport, like a pixel game's "Auto" setting. */
+/** Touch menus use the space between integer scales on small screens. */
 export function updateGuiScale(root: HTMLElement) {
-  const s = Math.max(1, Math.min(4, Math.floor(Math.min(window.innerWidth / 320, window.innerHeight / 240))));
+  const fit = Math.min(window.innerWidth / 320, window.innerHeight / 240);
+  const s = Math.max(1, Math.min(4, root.classList.contains("bv-touch-mode") ? fit : Math.floor(fit)));
   currentScale = s;
   root.style.setProperty("--s", `${s}px`);
 }

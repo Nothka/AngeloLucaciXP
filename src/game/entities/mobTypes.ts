@@ -1,6 +1,6 @@
 import { B, I } from "../world/blocks";
 
-export type MobType = "sheep" | "pig" | "chicken" | "cow" | "zombie" | "skeleton" | "spider";
+export type MobType = "sheep" | "pig" | "chicken" | "cow" | "zombie" | "skeleton" | "spider" | "enderman";
 export type SpawnCategory = "creature" | "monster";
 
 export interface DropRule {
@@ -39,6 +39,8 @@ export interface MobDef {
   climbs?: boolean;
   /** Ignores the player in daylight unless provoked. */
   neutralInDay?: boolean;
+  /** Leaves players alone, day or night, until hit or stared at. */
+  neutral?: boolean;
   /** Experience dropped when killed by the player: [min, max]. */
   xp: [number, number];
 }
@@ -79,6 +81,11 @@ export const MOB_TYPES: Record<MobType, MobDef> = {
     type: "spider", name: "Creepcrawler", maxHealth: 16, speed: 3, category: "monster", weight: 90, group: [1, 3],
     width: 1.3, height: 0.9, drops: [{ item: I.STRING, min: 0, max: 2 }], attack: 2,
     climbs: true, neutralInDay: true, xp: [5, 5],
+  },
+  // The enderman: tall, neutral until you meet its eyes, blinks away when hurt, hates water.
+  enderman: {
+    type: "enderman", name: "Voidwalker", maxHealth: 40, speed: 3, category: "monster", weight: 10, group: [1, 4],
+    width: 0.6, height: 2.9, drops: [{ item: I.ENDER_PEARL, min: 0, max: 1 }], attack: 7, neutral: true, xp: [5, 5],
   },
 };
 

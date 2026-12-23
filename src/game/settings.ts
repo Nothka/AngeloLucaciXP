@@ -4,6 +4,8 @@ export interface Settings {
   sensitivity: number;
   masterVolume: number;
   musicVolume: number;
+  ambienceVolume: number;
+  trailMap: boolean;
   showFps: boolean;
   viewBobbing: boolean;
   clouds: boolean;
@@ -21,6 +23,8 @@ export const DEFAULT_SETTINGS: Settings = {
   sensitivity: 100,
   masterVolume: 80,
   musicVolume: 50,
+  ambienceVolume: 65,
+  trailMap: false,
   showFps: false,
   viewBobbing: true,
   clouds: true,
@@ -30,14 +34,15 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 /** Options are a per-viewer convenience, so they live in localStorage (falling back to defaults). */
-export function loadSettings(): Settings {
+export function loadSettings(touch = false): Settings {
+  const defaults = touch ? { ...DEFAULT_SETTINGS, renderDistance: 4 } : DEFAULT_SETTINGS;
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return withName({ ...DEFAULT_SETTINGS, ...JSON.parse(raw) });
+    if (raw) return withName({ ...defaults, ...JSON.parse(raw) });
   } catch {
     // Storage blocked or corrupt: defaults are fine.
   }
-  return withName({ ...DEFAULT_SETTINGS });
+  return withName({ ...defaults });
 }
 
 /** Everyone starts with a name like "Player417" until they pick one. */

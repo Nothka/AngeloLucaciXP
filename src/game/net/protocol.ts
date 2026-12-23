@@ -15,7 +15,7 @@ import type { WorldMeta } from "../save/db";
 export type PlayerSave = NonNullable<WorldMeta["player"]>;
 
 /** Bumped whenever messages change, so old and new versions don't mix. */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 /** Guests see the host's mobs this far around them. */
 export const MOB_RANGE = 64;
 /** Host plus four friends. */
@@ -80,7 +80,7 @@ export type Message =
   | { t: "feed"; mob: number; item: number }
   | { t: "fed"; item: number }
   /** Host: a mob or arrow hurt you. */
-  | { t: "hurt"; amount: number; cause: "mob" | "arrow"; fx: number; fz: number }
+  | { t: "hurt"; amount: number; cause: "mob" | "arrow" | "explosion"; fx: number; fz: number }
   /** Host: items that appeared, went, or changed size. */
   | { t: "drops"; d: DropNet[] }
   | { t: "drop-"; ids: number[] }
@@ -107,7 +107,14 @@ export type Message =
   /** Guest: my progress, for the host to keep with the world (every few seconds and on leaving). */
   | { t: "save"; p: PlayerSave }
   /** Host: you killed a mob (for your achievements). */
-  | { t: "kill"; type: string; hostile: boolean; weapon: number };
+  | { t: "kill"; type: string; hostile: boolean; weapon: number }
+  // ---- step 5: TNT
+  /** Guest: we lit the TNT block here (with flint and steel). */
+  | { t: "ignite"; p: [number, number, number] }
+  /** Host: lit TNT at this feet position, moving at v, with this many seconds of fuse (to show it). */
+  | { t: "tnt"; p: [number, number, number]; v: [number, number, number]; fuse: number }
+  /** Host: an explosion here (to show and hear it; blocks and damage arrive as usual). */
+  | { t: "boom"; p: [number, number, number]; power: number };
 
 export const encode = (m: Message) => JSON.stringify(m);
 

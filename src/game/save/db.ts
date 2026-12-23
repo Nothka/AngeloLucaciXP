@@ -31,6 +31,9 @@ export interface WorldMeta {
   furnaces?: Record<string, FurnaceState>;
   /** Where the player respawns (set with /spawnpoint). */
   spawnPoint?: [number, number, number];
+  /** Local navigation markers. Neither one changes the respawn position. */
+  camp?: [number, number, number];
+  lastFall?: [number, number, number];
   /** Commands allowed in this world. */
   cheats?: boolean;
   weather?: { kind: "clear" | "rain" | "thunder"; left: number };

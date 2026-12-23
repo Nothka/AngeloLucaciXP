@@ -1,3 +1,4 @@
+import { centerWindow } from "../utils/centerWindow";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import wordpadIcon from "../../../assets/icons/apps/wordpad.webp";
 import minimizeIcon from "../../../assets/icons/ui/window-controls/Minimize.webp";
@@ -20,7 +21,6 @@ import "../../../styles/desktop/window.css";
 import "../../../styles/desktop/apps/wordpad.css";
 
 const DEFAULT_SIZE = { width: 740, height: 520 };
-const DEFAULT_POSITION = { x: 140, y: 90 };
 const DEFAULT_FILE_NAME = "Document";
 const STORAGE_KEY = "xp_wordpad_docs_v1";
 
@@ -53,7 +53,7 @@ const WordPadWindow = ({
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
-  const [position, setPosition] = useState(DEFAULT_POSITION);
+  const [position, setPosition] = useState(() => centerWindow(DEFAULT_SIZE));
   const [size, setSize] = useState(DEFAULT_SIZE);
   const [menuOpen, setMenuOpen] = useState(null);
   const [showStandardToolbar, setShowStandardToolbar] = useState(true);
@@ -69,7 +69,7 @@ const WordPadWindow = ({
   const windowRef = useRef(null);
   const editorRef = useRef(null);
   const dragOffset = useRef({ x: 0, y: 0 });
-  const originalPosition = useRef(DEFAULT_POSITION);
+  const originalPosition = useRef(position);
   const originalSize = useRef(DEFAULT_SIZE);
   const { startResize } = useWindowResize({
     position,

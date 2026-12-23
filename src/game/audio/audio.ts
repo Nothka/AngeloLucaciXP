@@ -1,81 +1,44 @@
+import type { Habitat, Voice } from "./habitat";
 import type { SoundKind } from "../world/blocks";
-import { spatialize, type Listener } from "./spatial";
+import { cue, impact, RATE, type Action, type Cue } from "./foley";
+import { HEARING_RANGE, spatialize, type Listener } from "./spatial";
 import { SampleBank } from "./samples";
 
-export type MobSound = "idle" | "hurt" | "death" | "eat" | "plop" | "step" | "graze" | "milk";
+export type MobSound = "idle" | "hurt" | "death" | "eat" | "plop" | "step" | "graze" | "milk" | "scream" | "teleport";
 
-/** Random pitch for mob voices, as in the classic game: 0.8-1.2 for adults, 1.3-1.7 for babies. */
-export const mobPitch = (baby: boolean, rand: () => number = Math.random) => (baby ? 1.3 : 0.8) + rand() * 0.4;
+/** Keep voices recognizable between calls, with a higher register for young animals. */
+export const mobPitch = (baby: boolean, rand: () => number = Math.random) => (baby ? 1.3 : 0.8) + (rand() + rand()) * 0.2;
 
-type Action = "dig" | "break" | "place" | "step";
-
-interface Recipe {
-  filter: BiquadFilterType;
-  freq: number;
-  q: number;
-  /** Seconds of the noise burst. */
-  length: number;
-  /** Optional tonal knock layered under the noise. */
-  tone?: number;
-  gain: number;
-}
-
-const RECIPES: Record<Exclude<SoundKind, "none">, Recipe> = {
-  grass: { filter: "bandpass", freq: 900, q: 0.9, length: 0.16, gain: 0.55 },
-  stone: { filter: "bandpass", freq: 2100, q: 1.6, length: 0.09, tone: 140, gain: 0.6 },
-  wood: { filter: "bandpass", freq: 520, q: 2.4, length: 0.12, tone: 210, gain: 0.7 },
-  sand: { filter: "highpass", freq: 2300, q: 0.7, length: 0.18, gain: 0.35 },
-  glass: { filter: "highpass", freq: 3200, q: 0.8, length: 0.12, gain: 0.45 },
-  cloth: { filter: "lowpass", freq: 1200, q: 0.6, length: 0.15, gain: 0.45 },
-  snow: { filter: "highpass", freq: 1800, q: 0.6, length: 0.17, gain: 0.4 },
-};
-
-/**
- * Which recorded sets each block sound kind uses, as in the classic game:
- * footsteps (and the soft knock while mining) come from the "step" set,
- * breaking and placing from the "dig" set; glass shatters when broken.
- */
-const BLOCK_SETS: Record<Exclude<SoundKind, "none">, { step: string; dig: string; break?: string }> = {
-  grass: { step: "grass_step", dig: "grass_step" },
-  stone: { step: "stone_step", dig: "stone_dig" },
-  wood: { step: "wood_step", dig: "wood_dig" },
-  sand: { step: "snow_step", dig: "snow_step" },
-  snow: { step: "snow_step", dig: "snow_step" },
-  cloth: { step: "cloth_step", dig: "cloth_dig" },
-  glass: { step: "stone_step", dig: "stone_dig", break: "glass_break" },
-};
-
-/** Classic volume and pitch per action: footsteps quiet, mining hits at half pitch, break and place at 0.8. */
-const BLOCK_PLAY: Record<Action, { volume: number; pitch: number }> = {
-  step: { volume: 0.3, pitch: 1 },
-  dig: { volume: 0.35, pitch: 0.5 },
-  break: { volume: 1, pitch: 0.8 },
-  place: { volume: 0.9, pitch: 0.8 },
-};
-
-const ACTION_SCALE: Record<Action, { gain: number; length: number }> = {
-  dig: { gain: 0.45, length: 0.7 },
-  break: { gain: 1, length: 1.3 },
-  place: { gain: 0.85, length: 0.9 },
-  step: { gain: 0.22, length: 0.7 },
+const BLOCK_VOLUME: Record<Action, number> = {
+  step: 0.32, land: 0.63, dig: 0.44, place: 0.72, break: 0.84,
 };
 
 /** Pentatonic scale degrees (semitones) for the generative ambient music. */
 const SCALE = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21];
 
-/**
- * All game audio is synthesised with WebAudio: filtered noise for block
- * sounds, short tones for UI, and a slow generative piano-like ambience.
- */
+/** Mix recorded voices, rendered foley, environmental effects and generative music. */
 export class Audio {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
+  private impacts = new Map<string, { takes: AudioBuffer[]; last: number }>();
+  private cues = new Map<Cue, AudioBuffer>();
+  private leftFoot = false;
+  private lastCraft = -Infinity;
+  private lastPickup = -Infinity;
+  private lastOrb = -Infinity;
+  private orbNote = 0;
   private sfx!: GainNode;
   private music!: GainNode;
+  private ambience!: GainNode;
+  private wind: { source: AudioBufferSourceNode; gain: GainNode; filter: BiquadFilterNode } | null = null;
+  private voice?: Voice;
+  private calls?: GainNode;
+  private nextCall = 0;
+  private audibleWorld = false;
   private reverb!: ConvolverNode;
   private noise!: AudioBuffer;
   private musicTimer: number | null = null;
-  private volumes = { master: 0.8, music: 0.5 };
+  private volumes = { master: 0.8, music: 0.5, ambience: 0.65 };
   private musicEnabled = false;
   /** Where the ears are: the player's eye and camera yaw, updated every frame. */
   private listener: Listener = { x: 0, y: 0, z: 0, yaw: 0 };
@@ -92,7 +55,17 @@ export class Audio {
       this.master = ctx.createGain();
       this.master.connect(ctx.destination);
       this.sfx = ctx.createGain();
-      this.sfx.connect(this.master);
+      // Tame stacked explosions and nearby mobs without compressing quiet footsteps.
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -6;
+      limiter.knee.value = 6;
+      limiter.ratio.value = 8;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.14;
+      this.sfx.connect(limiter).connect(this.master);
+      this.ambience = ctx.createGain();
+      this.ambience.gain.value = 0;
+      this.ambience.connect(this.master);
       this.music = ctx.createGain();
       this.reverb = ctx.createConvolver();
       this.reverb.buffer = this.impulse(3.2);
@@ -106,14 +79,15 @@ export class Audio {
       const d = this.noise.getChannelData(0);
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       this.applyVolumes();
-      void this.samples.load(ctx);
+      // Discard any temporary synthetic takes rendered before recordings arrived.
+      void this.samples.load(ctx).then(() => this.impacts.clear());
       if (this.musicEnabled) this.scheduleMusic(4);
     }
     if (this.ctx.state === "suspended") void this.ctx.resume();
   }
 
-  setVolumes(master: number, music: number) {
-    this.volumes = { master: master / 100, music: music / 100 };
+  setVolumes(master: number, music: number, ambience: number) {
+    this.volumes = { master: master / 100, music: music / 100, ambience: ambience / 100 };
     this.applyVolumes();
   }
 
@@ -121,6 +95,7 @@ export class Audio {
     if (!this.ctx) return;
     this.master.gain.value = this.volumes.master;
     this.music.gain.value = this.volumes.music * 0.32;
+    this.ambience.gain.setTargetAtTime(this.audibleWorld ? this.volumes.ambience : 0, this.ctx.currentTime, 0.06);
   }
 
   private impulse(seconds: number) {
@@ -164,65 +139,51 @@ export class Audio {
     if (at) this.block(kind, action, at.pan, at.distance, pitch);
   }
 
-  /** `pan` -1..1 and `distance` in blocks give a cheap sense of where a sound came from. */
-  block(kind: SoundKind, action: Action, pan = 0, distance = 0, pitch = 1) {
+  private mono(pcm: Float32Array) {
+    const buffer = this.ctx!.createBuffer(1, pcm.length, RATE);
+    buffer.getChannelData(0).set(pcm);
+    return buffer;
+  }
+
+  /** Build one take per hit until there are four, then avoid immediate repeats. */
+  block(kind: SoundKind, action: Action, pan = 0, distance = 0, pitch = 1, gain = 1) {
     if (!this.ctx || kind === "none") return;
-    const ctx = this.ctx;
-    const set = BLOCK_SETS[kind];
-    const recorded = this.samples.pick("block", action === "break" && set.break ? set.break : action === "step" || action === "dig" ? set.step : set.dig);
-    if (recorded) {
-      const play = BLOCK_PLAY[action];
-      const volume = play.volume * Math.max(0, 1 - distance / 16);
-      if (volume <= 0.01) return;
-      this.playBuffer(recorded, volume, pan, play.pitch * pitch * (0.9 + Math.random() * 0.2));
-      return;
+    const volume = BLOCK_VOLUME[action] * gain * (1 - distance / HEARING_RANGE);
+    if (volume <= 0.01) return;
+    const key = `${kind}/${action}`;
+    let group = this.impacts.get(key);
+    if (!group) {
+      group = { takes: [], last: -1 };
+      this.impacts.set(key, group);
     }
-    const r = RECIPES[kind];
-    const a = ACTION_SCALE[action];
-    const now = ctx.currentTime;
-    const length = r.length * a.length * (0.85 + Math.random() * 0.3);
-    // Linear fall-off to silence at 16 blocks (see spatial.ts).
-    const gain = r.gain * a.gain * Math.max(0, 1 - distance / 16);
-    if (gain <= 0.01) return;
-
-    const out = ctx.createGain();
-    const panner = ctx.createStereoPanner();
-    panner.pan.value = Math.max(-1, Math.min(1, pan));
-    out.connect(panner);
-    panner.connect(this.sfx);
-
-    const src = ctx.createBufferSource();
-    src.buffer = this.noise;
-    src.playbackRate.value = (0.8 + Math.random() * 0.4) * pitch;
-    const filter = ctx.createBiquadFilter();
-    filter.type = r.filter;
-    filter.frequency.value = r.freq * (0.85 + Math.random() * 0.3) * pitch;
-    filter.Q.value = r.q;
-    const env = ctx.createGain();
-    env.gain.setValueAtTime(0, now);
-    env.gain.linearRampToValueAtTime(gain, now + 0.006);
-    env.gain.exponentialRampToValueAtTime(0.001, now + length);
-    src.connect(filter);
-    filter.connect(env);
-    env.connect(out);
-    src.start(now, Math.random() * 0.5, length + 0.05);
-
-    if (r.tone && action !== "step") {
-      const osc = ctx.createOscillator();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(r.tone * (0.9 + Math.random() * 0.2), now);
-      osc.frequency.exponentialRampToValueAtTime(r.tone * 0.6, now + length);
-      const tg = ctx.createGain();
-      tg.gain.setValueAtTime(gain * 0.5, now);
-      tg.gain.exponentialRampToValueAtTime(0.001, now + length * 0.8);
-      osc.connect(tg);
-      tg.connect(out);
-      osc.start(now);
-      osc.stop(now + length);
+    const { takes } = group;
+    if (takes.length < 4) {
+      const pcm = impact(kind, action, name => this.samples.pick("block", name));
+      group.last = takes.push(this.mono(pcm)) - 1;
+    } else {
+      group.last = (group.last + 1 + Math.floor(Math.random() * (takes.length - 1))) % takes.length;
     }
-    if (kind === "glass" && action === "break") {
-      for (let i = 0; i < 4; i++) this.tone(2400 + Math.random() * 2600, 0.12 + Math.random() * 0.15, 0.06, "sine", now + i * 0.025, out);
+    this.playBuffer(takes[group.last], volume, pan, pitch * (0.95 + Math.random() * 0.1));
+  }
+
+  footstep(kind: SoundKind, sprinting: boolean, sneaking: boolean) {
+    this.leftFoot = !this.leftFoot;
+    this.block(kind, "step", this.leftFoot ? -0.085 : 0.085, 0,
+      sprinting ? 1.07 : 1, sneaking ? 0.25 : sprinting ? 1.2 : 1);
+  }
+
+  private effect(name: Cue, volume: number, rate = 1, delay = 0, dest?: AudioNode) {
+    if (!this.ctx) return;
+    let buffer = this.cues.get(name);
+    if (!buffer) {
+      buffer = this.mono(cue(name));
+      this.cues.set(name, buffer);
     }
+    this.playBuffer(buffer, volume, 0, rate, dest, this.ctx.currentTime + delay);
+  }
+
+  private bells(semitones: number[], interval: number, volume: number) {
+    semitones.forEach((note, i) => this.effect("chime", volume, 2 ** (note / 12), interval * i));
   }
 
   private tone(freq: number, length: number, gain: number, type: OscillatorType, at?: number, dest?: AudioNode, endFreq?: number) {
@@ -243,31 +204,47 @@ export class Audio {
     osc.stop(t + length + 0.02);
   }
 
+  slot() {
+    this.effect("slot", 0.155, 0.93 + Math.random() * 0.12);
+  }
+
+  mapCue(open: boolean, camp = false) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.noiseBurst(this.sfx, t, 0.14, 0.08, "bandpass", 1500);
+    const notes = camp ? [-12, -5, 0] : [-17, -12];
+    this.bells(open ? notes : notes.reverse(), 0.064, 0.145);
+  }
+
+  swim(submerged: boolean) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.noiseBurst(this.sfx, t, 0.29, 0.27, "lowpass", submerged ? 420 : 1350);
+    this.noiseBurst(this.sfx, t + 0.13, 0.22, 0.16, "bandpass", submerged ? 240 : 850);
+  }
+
   pickup() {
-    // The classic item pop: quiet, at a widely random high pitch.
-    if (this.recorded("player", "pop", 0.35, (1 + (Math.random() - Math.random()) * 0.7) * 1.6)) return;
-    this.tone(700 + Math.random() * 300, 0.09, 0.18, "triangle", undefined, undefined, 1500 + Math.random() * 400);
+    if (!this.ctx || this.ctx.currentTime - this.lastPickup < 0.045) return;
+    this.lastPickup = this.ctx.currentTime;
+    this.effect("pop", 0.41, 0.86 + Math.random() * 0.35);
   }
 
   click() {
-    if (this.recorded("sfx", "click", 0.45, 1)) return;
-    this.tone(1250, 0.045, 0.12, "square");
-    this.tone(620, 0.06, 0.08, "triangle");
+    this.effect("click", 0.47);
   }
 
   craft() {
-    this.tone(523, 0.08, 0.1, "triangle");
-    this.tone(784, 0.12, 0.08, "triangle", (this.ctx?.currentTime ?? 0) + 0.06);
+    // Shift-click can deliver a whole stack of recipes in a single frame.
+    if (!this.ctx || this.ctx.currentTime - this.lastCraft < 0.08) return;
+    this.lastCraft = this.ctx.currentTime;
+    this.effect("craft", 0.46, 0.96 + Math.random() * 0.08);
   }
 
   achievement(challenge = false) {
-    if (!this.ctx) return;
-    const t = this.ctx.currentTime;
-    const notes = challenge ? [523, 659, 784, 1047, 1319] : [659, 784, 1047];
-    notes.forEach((f, i) => this.tone(f, 0.35, 0.09, "triangle", t + i * 0.09));
+    this.bells(challenge ? [-12, -5, -2, 4, 7] : [-10, -3, 2], 0.104, 0.24);
   }
 
-  /** Plays a recorded take through its own gain and panner. */
+  /** Plays a mono take through its own gain and panner. */
   private playBuffer(buf: AudioBuffer, volume: number, pan = 0, rate = 1, dest?: AudioNode, at?: number) {
     const ctx = this.ctx!;
     const src = ctx.createBufferSource();
@@ -288,7 +265,7 @@ export class Audio {
     src.start(at ?? ctx.currentTime);
   }
 
-  /** A recorded "<folder>/<event>" sound, optionally at a world position; false if none is loaded (or out of earshot). */
+  /** Returns false if no recording is loaded, so the caller can synthesize a fallback. */
   private recorded(folder: string, event: string, volume: number, rate: number, at?: { x: number; y: number; z: number }): boolean {
     if (!this.ctx) return false;
     const buf = this.samples.pick(folder, event);
@@ -304,7 +281,12 @@ export class Audio {
 
   /** Doors swinging open or shut. */
   door(open: boolean, x: number, y: number, z: number) {
-    if (!this.recorded("sfx", open ? "door_open" : "door_close", 0.9, 0.9 + Math.random() * 0.2, { x, y, z })) this.blockAt("wood", "place", x, y, z);
+    const out = this.placed(x, y, z);
+    if (!out) return;
+    this.effect("click", 0.46, open ? 0.86 : 0.62, open ? 0 : 0.22, out);
+    const buf = this.samples.pick("sfx", open ? "door_open" : "door_close");
+    if (buf) this.playBuffer(buf, 0.62, 0, 1.02 + Math.random() * 0.13, out);
+    else this.blockAt("wood", "place", x, y, z);
   }
 
   /** An arrow thudding into something. */
@@ -389,13 +371,18 @@ export class Audio {
     if (!out) return;
     const t = this.ctx!.currentTime + 0.01;
     const k = mobPitch(baby);
-    // A real recording when there is one, sped up or slowed down for pitch like the classic game does.
+    // Give idle calls room behind player actions. Distinguish borrowed hurt and death takes.
     if (sound === "idle" || sound === "hurt" || sound === "death" || sound === "plop") {
       const buf = this.samples.pick(type, sound);
       if (buf) {
         const src = this.ctx!.createBufferSource();
         src.buffer = buf;
-        src.playbackRate.value = k * (sound === "death" ? 0.9 : 1);
+        const pitch = k * (sound === "hurt" ? 1.09 : sound === "death" ? 0.95 : 1);
+        src.playbackRate.setValueAtTime(pitch, t);
+        if (sound === "death") {
+          src.playbackRate.exponentialRampToValueAtTime(pitch * 0.7, t + buf.duration / pitch);
+        }
+        out.gain.value *= sound === "idle" ? 0.45 : 0.72;
         src.connect(out);
         src.start(t);
         return;
@@ -408,7 +395,11 @@ export class Audio {
       return;
     }
     if (sound === "eat") {
-      for (let i = 0; i < 3; i++) this.noiseBurst(out, t + i * 0.16, 0.09, 0.5, "bandpass", 900 + Math.random() * 400, 0.9);
+      for (let i = 0; i < 3; i++) {
+        const bite = this.samples.pick("player", "eat");
+        if (bite) this.playBuffer(bite, 0.34, 0, k * (1.05 + Math.random() * 0.22), out, t + i * 0.17);
+        else this.noiseBurst(out, t + i * 0.16, 0.09, 0.35, "bandpass", 1100, 0.9);
+      }
       return;
     }
     if (sound === "plop") {
@@ -443,6 +434,21 @@ export class Audio {
         for (let i = 0; i < (hurt ? 3 : 6); i++) this.noiseBurst(out, t + i * 0.045, 0.03, 0.45, "highpass", 2600 + Math.random() * 1500);
         if (hurt || death) this.call(out, t, len(0.2), 0.2, "square", [500, 300], 900);
         break;
+      case "enderman":
+        if (sound === "teleport") {
+          // The "vwoop": a quick swoop down, then back up.
+          this.call(out, t, 0.32, 0.4, "sine", [900, 240, 520], 700, 30);
+          this.noiseBurst(out, t, 0.25, 0.15, "bandpass", 1200, 2);
+        } else if (sound === "scream") {
+          this.call(out, t, 1.1, 0.4, "sawtooth", [380, 520, 300, 460], 1500, 40);
+          this.noiseBurst(out, t, 1, 0.22, "bandpass", 2400, 1.5);
+        } else if (hurt || death) {
+          this.call(out, t, len(0.4), 0.42, "sawtooth", [420, 260, death ? 120 : 220], 1100, 25);
+        } else {
+          // Idle: low, warbling, backwards-sounding murmurs.
+          this.call(out, t, 0.9, 0.32, "triangle", [140, 190, 120, 170], 500, 18);
+        }
+        break;
       case "spider":
         this.noiseBurst(out, t, hurt ? 0.18 : death ? 0.5 : 0.55, 0.38, "highpass", 3200, 0.7);
         for (let i = 0; i < 3; i++) this.noiseBurst(out, t + 0.08 + i * 0.07, 0.03, 0.3, "bandpass", 1800);
@@ -452,36 +458,110 @@ export class Audio {
     }
   }
 
+  /** A sound at a world position heard up to `range` blocks away (louder things carry further). */
+  private far(x: number, y: number, z: number, range: number, loudness = 1): GainNode | null {
+    if (!this.ctx) return null;
+    const at = spatialize(this.listener, x, y, z, range);
+    if (!at) return null;
+    const out = this.ctx.createGain();
+    out.gain.value = at.volume * loudness;
+    const panner = this.ctx.createStereoPanner();
+    panner.pan.value = at.pan;
+    out.connect(panner);
+    panner.connect(this.sfx);
+    return out;
+  }
+
+  /** An explosion: a crack and a low, rolling boom, heard from far off. */
+  explosion(x: number, y: number, z: number) {
+    const out = this.far(x, y, z, 64, 1.2);
+    if (!out) return;
+    const ctx = this.ctx!;
+    const t = ctx.currentTime + 0.01;
+    this.noiseBurst(out, t, 0.25, 1, "lowpass", 2500);
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.loop = true;
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.setValueAtTime(700, t);
+    lp.frequency.exponentialRampToValueAtTime(60, t + 1.8);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(1.2, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + 2);
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(out);
+    src.start(t);
+    src.stop(t + 2.1);
+    this.tone(55 + Math.random() * 15, 0.9, 0.5, "sine", t, out, 30);
+  }
+
+  /** A lit fuse hissing. */
+  fuse(x: number, y: number, z: number) {
+    const out = this.placed(x, y, z);
+    if (!out) return;
+    this.noiseBurst(out, this.ctx!.currentTime + 0.01, 0.9, 0.35, "highpass", 4000, 0.6);
+  }
+
+  /** Flint striking steel. */
+  strike(x: number, y: number, z: number) {
+    const out = this.placed(x, y, z, 0.8);
+    if (!out) return;
+    const t = this.ctx!.currentTime + 0.01;
+    this.noiseBurst(out, t, 0.05, 0.6, "highpass", 3500);
+    this.noiseBurst(out, t + 0.06, 0.08, 0.4, "bandpass", 5000, 2);
+  }
+
+  /** Fire crackling now and then. */
+  crackle(x: number, y: number, z: number) {
+    const out = this.placed(x, y, z, 0.6);
+    if (!out) return;
+    const t = this.ctx!.currentTime + 0.01;
+    for (let i = 0; i < 3 + Math.floor(Math.random() * 4); i++) this.noiseBurst(out, t + Math.random() * 0.5, 0.015 + Math.random() * 0.02, 0.5, "bandpass", 1500 + Math.random() * 2500, 1.5);
+    this.noiseBurst(out, t, 0.6, 0.08, "lowpass", 400);
+  }
+
+  /** Fire going out (punched, or doused). */
+  fizz(x: number, y: number, z: number) {
+    const out = this.placed(x, y, z, 0.5);
+    if (out) this.noiseBurst(out, this.ctx!.currentTime + 0.01, 0.45, 0.5, "highpass", 2500, 0.8);
+  }
+
   /** A bow twang; at a position for other archers, or right at the player when omitted. */
   bowShot(at?: { x: number; y: number; z: number }, pitch = 1) {
     if (!this.ctx) return;
-    if (this.recorded("sfx", "bow", 0.7, pitch * (0.9 + Math.random() * 0.2), at)) return;
     const out = at ? this.placed(at.x, at.y, at.z) : this.sfx;
     if (!out) return;
-    this.tone(520 * pitch, 0.12, 0.1, "triangle", undefined, out, 260 * pitch);
+    this.tone(335 * pitch, 0.18, 0.093, "triangle", undefined, out, 130 * pitch);
+    const buf = this.samples.pick("sfx", "bow");
+    if (buf) return this.playBuffer(buf, 0.58, 0, pitch * (0.9 + Math.random() * 0.2), out);
     if (at) this.blockAt("cloth", "step", at.x, at.y, at.z);
     else this.block("cloth", "step");
   }
 
   xpOrb() {
-    this.tone(900 + Math.random() * 500, 0.07, 0.07, "sine", undefined, undefined, 1400 + Math.random() * 400);
+    if (!this.ctx) return;
+    const gap = this.ctx.currentTime - this.lastOrb;
+    if (gap < 0.055) return;
+    this.lastOrb = this.ctx.currentTime;
+    const notes = [-3, 0, 4, 7, 9, 12];
+    this.orbNote = gap > 0.85 ? 0 : (this.orbNote + 1) % notes.length;
+    this.effect("chime", 0.22, 2 ** (notes[this.orbNote] / 12));
   }
 
   levelUp() {
-    if (!this.ctx) return;
-    const t = this.ctx.currentTime;
-    [523, 659, 784].forEach((f, i) => this.tone(f, 0.25, 0.08, "triangle", t + i * 0.07));
+    this.bells([-8, -3, 0, 4, 9], 0.086, 0.27);
   }
 
   hurt() {
-    if (!this.ctx) return;
-    if (this.recorded("player", "hurt", 0.8, 0.9 + Math.random() * 0.2)) return;
-    this.tone(260, 0.22, 0.22, "square", undefined, undefined, 120);
-    this.block("cloth", "break");
+    this.effect("hurt", 0.82, 0.95 + Math.random() * 0.1);
+    this.recorded("player", "hurt", 0.38, 0.92 + Math.random() * 0.14);
   }
 
   eat() {
-    if (this.recorded("player", "eat", 0.45, 0.8 + Math.random() * 0.4)) return;
+    if (this.recorded("player", "eat", 0.4, 0.93 + Math.random() * 0.23)) return;
     this.block("grass", "dig");
     this.block("sand", "step");
   }
@@ -493,32 +573,141 @@ export class Audio {
 
   /** Water sloshing; at a position when given (buckets, fishing), otherwise around the player. */
   splash(at?: { x: number; y: number; z: number }) {
-    if (this.recorded("sfx", "splash", 0.6, 0.9 + Math.random() * 0.2, at)) return;
-    if (at) {
-      this.blockAt("sand", "break", at.x, at.y, at.z);
-      this.blockAt("grass", "place", at.x, at.y, at.z);
-      return;
+    if (!this.ctx) return;
+    const out = at ? this.placed(at.x, at.y, at.z) : this.sfx;
+    if (!out) return;
+    const buf = this.samples.pick("sfx", "splash");
+    if (buf) this.playBuffer(buf, 0.52, 0, 0.94 + Math.random() * 0.18, out);
+    else this.noiseBurst(out, this.ctx.currentTime, 0.43, 0.47, "lowpass", 2100);
+    for (let i = 0; i < 5; i++) {
+      this.effect("pop", 0.12 - 0.016 * i, 0.37 + Math.random() * 0.56, 0.025 + i * 0.067, out);
     }
-    this.block("sand", "break");
-    this.block("grass", "place");
+  }
+
+  piston(extend: boolean, x: number, y: number, z: number) {
+    const out = this.placed(x, y, z);
+    if (!out) return;
+    this.effect("click", 0.46, extend ? 0.78 : 0.65, 0, out);
+    this.noiseBurst(out, this.ctx!.currentTime, 0.23, 0.38, "bandpass", extend ? 1150 : 780);
+    this.effect("craft", 0.52, extend ? 0.68 : 0.55, 0.067, out);
   }
 
   /** Lever, button and door clicks. */
   switchClick(on: boolean, x: number, y: number, z: number) {
-    // Same click as the menus, lower: pitch 0.6 switching on, 0.5 off.
-    if (this.recorded("sfx", "click", 0.5, on ? 0.6 : 0.5, { x, y, z })) return;
     const out = this.placed(x, y, z);
-    if (!out) return;
-    this.tone(on ? 900 : 700, 0.04, 0.14, "square", undefined, out);
-    this.blockAt("stone", "step", x, y, z);
+    if (out) this.effect("click", 0.6, on ? 0.78 : 0.59, 0, out);
   }
 
   /** Bobber hitting the water, or a fish taking the bait (louder). */
   bobber(bite: boolean, x: number, y: number, z: number) {
-    if (this.recorded("sfx", "splash", bite ? 0.5 : 0.25, bite ? 1.2 : 1.5, { x, y, z })) return;
-    this.blockAt("sand", bite ? "break" : "step", x, y, z);
-    const out = bite ? this.placed(x, y, z) : null;
-    if (out) this.tone(380, 0.12, 0.08, "sine", undefined, out, 220);
+    const out = this.placed(x, y, z);
+    if (!out) return;
+    this.effect("pop", bite ? 0.57 : 0.32, bite ? 0.53 : 0.76, 0, out);
+    const buf = this.samples.pick("sfx", "splash");
+    if (buf) this.playBuffer(buf, bite ? 0.4 : 0.21, 0, bite ? 1.27 : 1.64, out);
+  }
+
+  /** Fade environmental audio out on pause without muting menu clicks. */
+  setWorldAudible(active: boolean) {
+    if (active === this.audibleWorld) return;
+    this.audibleWorld = active;
+    this.applyVolumes();
+  }
+
+  stopEnvironment() {
+    this.setWorldAudible(false);
+    this.setRain(0);
+    if (this.wind && this.ctx) this.wind.source.stop(this.ctx.currentTime + 0.4);
+    this.wind = null;
+    this.voice = undefined;
+    if (this.ctx) this.calls?.gain.setTargetAtTime(0, this.ctx.currentTime, 0.06);
+    this.calls = undefined;
+  }
+
+  environment(scene: Habitat) {
+    if (!this.ctx || !this.audibleWorld || this.volumes.ambience === 0) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    if (!this.wind) {
+      const source = ctx.createBufferSource();
+      source.buffer = this.noise;
+      source.loop = true;
+      const filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.value = scene.cutoff;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      source.connect(filter).connect(gain).connect(this.ambience);
+      source.start();
+      this.wind = { source, filter, gain };
+    }
+    const swell = 0.79 + 0.14 * Math.sin(t * 0.85) + 0.07 * Math.cos(t * 2.2);
+    this.wind.filter.frequency.setTargetAtTime(scene.cutoff * swell, t, 0.35);
+    this.wind.gain.gain.setTargetAtTime(scene.wind * swell, t, 0.35);
+
+    // Fade ongoing calls and surf as the listener dives or moves under cover.
+    if (!this.calls || scene.voice !== this.voice) {
+      this.calls?.gain.setTargetAtTime(0, t, 0.12);
+      this.calls = ctx.createGain();
+      this.calls.connect(this.ambience);
+      this.voice = scene.voice;
+      this.nextCall = t + 0.5 + Math.random();
+    }
+    this.calls.gain.setTargetAtTime(scene.volume, t, 0.15);
+    if (t < this.nextCall || scene.volume < 0.05) return;
+    const out = ctx.createStereoPanner();
+    out.pan.value = (Math.random() - 0.5) * 1.5;
+    out.connect(this.calls);
+    const pitch = 0.88 + Math.random() * 0.24;
+    switch (scene.voice) {
+      case "bird":
+        for (const [delay, from, to] of [[0, 1700, 2650], [0.14, 2350, 1540], [0.36, 1850, 2460]]) {
+          this.tone(from * pitch, 0.12, 0.025, "sine", t + delay, out, to * pitch);
+        }
+        this.nextCall = t + 4 + Math.random() * 7;
+        break;
+      case "cricket":
+        for (let i = 0; i < 6; i++) {
+          this.tone(3380 * pitch, 0.043, 0.012, "sine", t + Math.floor(i / 3) * 0.35 + i * 0.066, out, 3580 * pitch);
+        }
+        this.nextCall = t + 2 + Math.random() * 3;
+        break;
+      case "bubble":
+        for (let i = 0; i < 4; i++) {
+          const f = pitch * (220 + Math.random() * 260);
+          this.tone(f, 0.09, 0.04, "sine", t + i * 0.1, out, f * 2);
+        }
+        this.nextCall = t + 1.7 + Math.random() * 2;
+        break;
+      case "drip":
+        this.tone(660 * pitch, 0.16, 0.048, "sine", t, out, 1480 * pitch);
+        this.tone(690 * pitch, 0.48, 0.014, "sine", t + 0.15, out, 1270 * pitch);
+        this.nextCall = t + 3 + Math.random() * 5;
+        break;
+      case "surf":
+      case "breeze": {
+        const surf = scene.voice === "surf";
+        const source = ctx.createBufferSource();
+        source.buffer = this.noise;
+        source.loop = true;
+        source.playbackRate.value = pitch;
+        const filter = ctx.createBiquadFilter();
+        filter.type = "bandpass";
+        filter.Q.value = surf ? 0.6 : 3.5;
+        filter.frequency.setValueAtTime(surf ? 410 : 260, t);
+        filter.frequency.linearRampToValueAtTime(surf ? 1370 : 510, t + 1.6);
+        filter.frequency.linearRampToValueAtTime(360, t + 4);
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0, t);
+        env.gain.linearRampToValueAtTime(surf ? 0.095 : 0.082, t + 1.45);
+        env.gain.linearRampToValueAtTime(0, t + 4);
+        source.connect(filter).connect(env).connect(out);
+        source.start();
+        source.stop(t + 4.1);
+        this.nextCall = t + (surf ? 4 : 7) + Math.random() * 3;
+        break;
+      }
+    }
   }
 
   private rainNodes: { src: AudioBufferSourceNode; gain: GainNode; lp: BiquadFilterNode } | null = null;
@@ -551,7 +740,7 @@ export class Audio {
       src.connect(hp);
       hp.connect(lp);
       lp.connect(gain);
-      gain.connect(this.sfx);
+      gain.connect(this.ambience);
       src.start();
       this.rainNodes = { src, gain, lp };
     }
@@ -581,7 +770,7 @@ export class Audio {
     g.gain.exponentialRampToValueAtTime(0.0005, t + 4.2);
     src.connect(lp);
     lp.connect(g);
-    g.connect(this.sfx);
+    g.connect(this.ambience);
     src.start(t);
     src.stop(t + 4.4);
   }

@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 
 const DRAG_ICON_MIME = "text/x-desktop-icon-id";
-const TASKBAR_HEIGHT = 30;
 const FALLBACK_ICON_POSITION = { x: 24, y: 24 };
 
 const DesktopIcons = ({
@@ -124,7 +123,7 @@ const DesktopIcons = ({
     const iconWidth = draggedIconNode?.offsetWidth ?? 110;
     const iconHeight = draggedIconNode?.offsetHeight ?? 84;
     const maxX = Math.max(0, containerRect.width - iconWidth);
-    const maxY = Math.max(0, containerRect.height - TASKBAR_HEIGHT - iconHeight);
+    const maxY = Math.max(0, containerRect.height - (container.parentElement.querySelector(".taskbar")?.offsetHeight ?? 30) - iconHeight);
     const nextX = Math.round(
       Math.min(
         Math.max(0, event.clientX - containerRect.left - dragPointerOffsetRef.current.x),
@@ -194,7 +193,14 @@ const DesktopIcons = ({
             left: `${item.position?.x ?? FALLBACK_ICON_POSITION.x}px`,
             top: `${item.position?.y ?? FALLBACK_ICON_POSITION.y}px`,
           }}
-          onClick={() => handleClick(item)}
+          onClick={(event) => {
+            if (event.detail === 0 || event.nativeEvent.pointerType === "touch" ||
+                window.matchMedia("(pointer: coarse)").matches) {
+              handleDoubleClick(item);
+            } else {
+              handleClick(item);
+            }
+          }}
           onDoubleClick={() => handleDoubleClick(item)}
           onContextMenu={(event) => handleContextMenu(event, item)}
           onDragStart={(event) => handleDragStart(event, item)}
@@ -211,7 +217,7 @@ const DesktopIcons = ({
           }}
         >
           <div className="icon-img">
-            <img src={item.icon} alt={item.label} />
+            <img src={item.icon} alt="" />
           </div>
           <span>{item.label}</span>
         </button>

@@ -8,7 +8,7 @@ export const userProfile = {
 export const fullName = `${userProfile.firstName}${userProfile.lastName}`;
 
 export const instructions = {
-  desktop: "To begin, click your user name",
+  desktop: "To begin, click",
   mobile: "Tap on",
   mobileFull: `Tap on ${userProfile.firstName} to begin`,
   action: "",

@@ -1,4 +1,4 @@
-import { BLOCKS, B, I, doorState, isDoor, supportDir, supports } from "./blocks";
+import { FACES, isExtended, isPistonHead, pistonFace, BLOCKS, B, I, doorState, isDoor, supportDir, supports } from "./blocks";
 
 export interface UpdateWorld {
   getBlock(x: number, y: number, z: number): number;
@@ -45,6 +45,17 @@ export class BlockUpdates {
 
   private apply(x: number, y: number, z: number, before: number, after: number) {
     const w = this.world;
+    // A normal retraction closes the base before removing the head.
+    if (isExtended(before) && after !== before - 12) {
+      const [dx, dy, dz] = FACES[pistonFace(before)];
+      if (w.getBlock(x + dx, y + dy, z + dz) === before + 12) w.setBlock(x + dx, y + dy, z + dz, B.AIR);
+    }
+    if (isPistonHead(before)) {
+      const [dx, dy, dz] = FACES[pistonFace(before)];
+      if (w.getBlock(x - dx, y - dy, z - dz) === before - 12 && w.setBlock(x - dx, y - dy, z - dz, B.AIR)) {
+        this.hooks.popped(x - dx, y - dy, z - dz, before - 12);
+      }
+    }
     // The other half of a door goes when one half is removed.
     if (isDoor(before) && !isDoor(after)) {
       const other = doorState(before).upper ? y - 1 : y + 1;

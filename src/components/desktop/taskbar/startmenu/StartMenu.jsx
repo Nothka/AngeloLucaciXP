@@ -1,3 +1,4 @@
+import { utilities } from "../../utilities";
 // src/components/desktop/taskbar/startmenu/StartMenu.jsx
 import React from "react";
 import MenuList from "./MenuList"; // For the right-side list
@@ -6,7 +7,7 @@ import StartMenuFooter from "./StartMenuFooter";
 import StartMenuHeader from "./StartMenuHeader";
 import aboutMeIcon from "../../../../assets/icons/apps/about.webp";
 import resumeIcon from "../../../../assets/icons/apps/Pdf.webp";
-import myProjectsIcon from "../../../../assets/icons/apps/myprojects.webp";
+import myProjectsIcon from "../../../../assets/icons/apps/recycle-bin/my-documents.webp";
 import contactMeIcon from "../../../../assets/icons/apps/contact.webp";
 import instagramIcon from "../../../../assets/icons/apps/instagram.jpeg";
 import githubIcon from "../../../../assets/icons/apps/github.webp";
@@ -19,6 +20,7 @@ import blockvaleIcon from "../../../../assets/icons/apps/blockvale.svg";
 import "../../../../styles/desktop/taskbar/startmenu/startmenu.css";
 
 const allProgramsItems = [
+  ...Object.entries(utilities).map(([key, app]) => ({ key, title: app.title, iconSrc: app.icon })),
   { key: "about", title: "About Me", iconSrc: aboutMeIcon },
   { key: "resume", title: "My Resume", iconSrc: resumeIcon },
   { key: "projects", title: "My Projects", iconSrc: myProjectsIcon },
@@ -45,14 +47,14 @@ const StartMenu = ({ isOpen, openApp, closeMenu, onLogOff, onShutdown, onOpenRun
         {/* 1. Left Column: Pinned Programs & Separator */}
         <div className="start-menu-left">
           <PinnedList openApp={openApp} closeMenu={closeMenu} />
-          <div className="start-menu-all-programs">
+          <button className="start-menu-all-programs" type="button" onClick={e => e.currentTarget.focus()}>
             <span className="start-menu-all-programs-text">
               All <span className="start-menu-all-programs-accelerator">P</span>rograms
             </span>
-          </div>
+          </button>
           <div className="all-programs-menu">
             {allProgramsItems.map((item) => (
-              <div
+              <button
                 key={item.key}
                 className="all-programs-menu-item"
                 onClick={() => {
@@ -71,7 +73,7 @@ const StartMenu = ({ isOpen, openApp, closeMenu, onLogOff, onShutdown, onOpenRun
                   draggable="false"
                 />
                 <span>{item.title}</span>
-              </div>
+              </button>
             ))}
           </div>
         </div>

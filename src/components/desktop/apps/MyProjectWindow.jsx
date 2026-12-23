@@ -1,14 +1,10 @@
+import ProjectExplorer from "./ProjectExplorer";
+import { centerWindow } from "../utils/centerWindow";
 import React, { useCallback, useState, useRef, useEffect } from "react";
-import myProjectsIcon from "../../../assets/icons/apps/myprojects.webp";
-import backIcon from "../../../assets/icons/ui/window-controls/Back.webp";
-import forwardIcon from "../../../assets/icons/ui/window-controls/Forward.webp";
-import favoritesIcon from "../../../assets/icons/ui/window-controls/Favorites.webp";
-import homeIcon from "../../../assets/icons/ui/window-controls/home.webp";
+import myProjectsIcon from "../../../assets/icons/apps/recycle-bin/my-documents.webp";
 import minimizeIcon from "../../../assets/icons/ui/window-controls/Minimize.webp";
 import maximizeIcon from "../../../assets/icons/ui/window-controls/Maximize.webp";
 import closeIcon from "../../../assets/icons/ui/window-controls/Exit.webp";
-import myURLIcon from "../../../assets/icons/ui/window-controls/URL.webp"
-import goIcon from "../../../assets/icons/apps/adressbar/Go.webp";
 import addIcon from "../../../assets/images/projects/add.webp";
 import basicUiIcon from "../../../assets/images/projects/basic-ui.webp";
 import bookmarkIcon from "../../../assets/images/projects/bookmark.webp";
@@ -20,7 +16,7 @@ import videoIcon from "../../../assets/images/projects/video.webp";
 import profilePhotoAsset from "../../../assets/images/projects/profilepic.webp";
 import ResizeHandles from "../ResizeHandles";
 import useWindowResize from "../hooks/useWindowResize";
-import { getDesktopPoint } from "../utils/desktopTransform";
+import useWindowDrag from "../hooks/useWindowDrag";
 import {
   isProjectLikesFeatureReady,
   subscribeToProjectLikes,
@@ -64,7 +60,7 @@ const PROJECTS = [
     caption:
       "A responsive marketing site built for a freelance client, from layout and copy through to deployment.",
     tech: ["React", "Vite", "CSS"],
-    liveUrl: "https://websiteprojectangelolucaci.netlify.app/",
+    liveUrl: "",
     repoUrl: "",
   },
   {
@@ -73,7 +69,7 @@ const PROJECTS = [
     caption:
       "A pixel-faithful rebuild of Apple's product page, focused on layout precision and scroll behaviour.",
     tech: ["HTML", "CSS", "JavaScript"],
-    liveUrl: "",
+    liveUrl: "https://websiteprojectangelolucaci.netlify.app/",
     repoUrl: "https://github.com/Nothka/AppleWebsite",
   },
 ];
@@ -87,7 +83,6 @@ const PROFILE = {
 };
 
 const GITHUB_USER = "Nothka";
-// Matches the address on the CV. Note contactme.jsx currently uses a different one.
 const CONTACT_EMAIL = "lucaciangelo@gmail.com";
 const LINKEDIN_URL = "https://www.linkedin.com/in/angelo-lucaci/";
 const LIKED_PROJECTS_STORAGE_KEY = "xp-react-liked-projects";
@@ -578,10 +573,13 @@ const ReelsGrid = ({ reels }) => {
   );
 };
 
+const PROJECT_SIZE = { width: 858, height: 610 };
+
 const MyProjectWindow = ({
   windowId,
   title,
-  children,
+  launch,
+  showDesktop,
   onClose,
   onMinimize,
   onMaximize,
@@ -589,14 +587,13 @@ const MyProjectWindow = ({
   onMouseDown,
   isActive = true,
 }) => {
-  const [isDragging, setIsDragging] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
-  const [position, setPosition] = useState({ x: 60, y: 60 });
-  const [size, setSize] = useState({ width: 780, height: 520 });
+  const [position, setPosition] = useState(() => centerWindow(PROJECT_SIZE));
+  const [size, setSize] = useState(PROJECT_SIZE);
   const windowRef = useRef(null);
   const [isViewMenuOpen, setIsViewMenuOpen] = useState(false);
   const [isFileMenuOpen, setIsFileMenuOpen] = useState(false);
-  const [isLoading, setIsLoading] = useState(true); // Added loading state
+  const [social, setSocial] = useState(false);
   const fileMenuRef = useRef(null);
   const fileButtonRef = useRef(null);
   const viewMenuRef = useRef(null);
@@ -643,7 +640,7 @@ const MyProjectWindow = ({
   const pendingLikesRef = useRef(new Set());
 
   useEffect(() => {
-    if (!isProjectLikesFeatureReady) return undefined;
+    if (!social || !isProjectLikesFeatureReady) return undefined;
     return subscribeToProjectLikes(
       PROJECTS.map((project) => project.id),
       setLikes,
@@ -652,7 +649,7 @@ const MyProjectWindow = ({
         setLikeError("Likes could not be loaded. Check the Firestore rules.");
       }
     );
-  }, []);
+  }, [social]);
 
   const toggleLike = async (projectId) => {
     if (pendingLikesRef.current.has(projectId)) return;
@@ -672,7 +669,7 @@ const MyProjectWindow = ({
       [projectId]: Math.max(0, (previous[projectId] ?? 0) + (isLiked ? -1 : 1)),
     }));
 
-    if (!isProjectLikesFeatureReady) {
+    if (!social || !isProjectLikesFeatureReady) {
       pendingLikesRef.current.delete(projectId);
       setPendingLikeIds((previous) => previous.filter((id) => id !== projectId));
       return;
@@ -718,58 +715,7 @@ const MyProjectWindow = ({
     onFocus: () => onMouseDown(windowId),
   });
 
-  // Store the offset of the mouse from the top-left of the window
-  const dragOffset = useRef({ x: 0, y: 0 });
-  const originalPosition = useRef({ x: 60, y: 60 });
-  const originalSize = useRef({ width: 780, height: 520 });
-
-  // Simulate loading
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setIsLoading(false);
-    }, 3300); // 3 seconds, matching the progress animation
-    return () => clearTimeout(timer);
-  }, []);
-
-
-  useEffect(() => {
-    if (isMaximized) {
-      originalPosition.current = position;
-      originalSize.current = size;
-      setPosition({ x: 0, y: 0 });
-      setSize({ width: window.innerWidth, height: window.innerHeight - 30 }); // -30 for taskbar
-    } else {
-      setPosition(originalPosition.current);
-      setSize(originalSize.current);
-    }
-  }, [isMaximized]);
-
-  const handleMouseDown = (e) => {
-    if (isMaximized || e.button !== 0) return; // Prevent dragging when maximized or not left-clicked
-
-    setIsDragging(true);
-    const point = getDesktopPoint(e);
-    // Record the offset between the mouse position and the window's top-left corner.
-    dragOffset.current = {
-      x: point.x - position.x,
-      y: point.y - position.y,
-    };
-    onMouseDown(windowId); // Bring window to front
-  };
-
-  const handleMouseUp = () => {
-    setIsDragging(false);
-  };
-
-  const handleMouseMove = (e) => {
-    if (!isDragging) return;
-    const point = getDesktopPoint(e);
-    // Set the new position of the window based on the current mouse position and the initial offset.
-    setPosition({
-      x: point.x - dragOffset.current.x,
-      y: point.y - dragOffset.current.y,
-    });
-  };
+  const handleMouseDown = useWindowDrag(position, setPosition, isMaximized);
 
   const toggleMaximize = () => {
     setIsMaximized(!isMaximized);
@@ -818,26 +764,10 @@ const MyProjectWindow = ({
     onClose?.(windowId);
   };
 
-  useEffect(() => {
-    if (isDragging) {
-      // Attach listeners to the document to capture mouse movement anywhere on the screen.
-      document.addEventListener("mousemove", handleMouseMove);
-      document.addEventListener("mouseup", handleMouseUp);
-    }
-
-    // Cleanup function to remove the listeners when the component unmounts or dragging stops.
-    return () => {
-      document.removeEventListener("mousemove", handleMouseMove);
-      document.removeEventListener("mouseup", handleMouseUp);
-    };
-    // Re-run the effect only when `isDragging` changes.
-  }, [isDragging]);
-
   const handleOpenLink = (url) => {
     if (!url) return;
     window.open(url, "_blank", "noopener,noreferrer");
   };
-
 
   return (
     <div
@@ -918,48 +848,13 @@ const MyProjectWindow = ({
             </div>
           ) : null}
         </div>
-        <div className="window-menu-btn is-muted">Tools</div>
-        <div className="window-menu-btn is-muted">Help</div>
+        <button className="window-menu-btn" onClick={() => launch("assistant")}>Help</button>
+        {social && <button className="window-menu-btn" onClick={() => setSocial(false)}>Back to folder</button>}
       </div>
 
-      <div className="window-toolbar">
-        <div className="window-nav">
-           <div className="window-nav-btn">
-            <img src={homeIcon} alt="Home" />
-            Home
-          </div>
-          <div className="window-nav-btn">
-            <img src={backIcon} alt="Back" />
-            Back
-          </div>
-          <div className="window-nav-btn">
-            <img src={forwardIcon} alt="Forward" />
-            Forward
-          </div>
-          <div className="window-nav-btn">
-            <img src={favoritesIcon} alt="Favorites" />
-            Favorites
-          </div>
-        </div>
-      </div>
-
-      <div className="window-address">
-        <span className="address-label">Address</span>
-        <div className="address-bar">
-          <img src={myURLIcon} alt="Address home" />
-          <span className="address-bar-text" aria-label="Address bar">
-            https://www.myprojects.com
-          </span>
-          {isLoading && <div className="loading-bar"></div>} {/* Added loading bar */}
-        </div>
-        <div className="address-go">
-          <img src={goIcon} alt="Go" />
-          <span>Go</span>
-        </div>
-      </div>
-
-      {isLoading ? (
-        <div className="projects-loading" />
+      {!social ? (
+        <ProjectExplorer projects={PROJECTS} images={projectImages} launch={launch}
+          showDesktop={showDesktop} social={() => setSocial(true)} />
       ) : (
         <div className="window-content projects-content">
           <div className="projects-ig">

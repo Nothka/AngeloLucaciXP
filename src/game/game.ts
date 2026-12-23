@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { Audio } from "./audio/audio";
 import { CHUNK_SIZE, DAY_TICKS, GAME_NAME, GAME_VERSION } from "./config";
 import { Input } from "./input/input";
+import { prefersTouch, TouchControls } from "./input/touch";
 import { WorkerPool } from "./mesher/pool";
 import { seedFromString } from "./noise";
 import type { GameMode } from "./player/player";
@@ -17,10 +18,12 @@ import { cleanName } from "./net/protocol";
 import { cloudSave } from "./save/cloud";
 import { loadSettings, saveSettings, type Settings } from "./settings";
 import { installUiTextures, setClickSound, updateGuiScale, h } from "./ui/dom";
+import { TrailMap } from "./ui/trailMap";
+import { blockPosition } from "./ui/trail";
 import { Hud } from "./ui/hud";
 import { InventoryScreen, type ContainerMode } from "./ui/inventoryScreen";
 import { Menus } from "./ui/menus";
-import { BLOCKS, B, getItem } from "./world/blocks";
+import { isWire, wirePower, isRepeater, repeaterDelay, repeaterOn, isLever, switchOn, isPiston, isExtended, BLOCKS, B, getItem } from "./world/blocks";
 import { Chat } from "./ui/chat";
 import { WeatherRenderer } from "./render/weather";
 import { rainLandsAt } from "./world/weather";
@@ -41,6 +44,8 @@ const DEATH_MESSAGES: Record<string, string> = {
   mob: "You were overwhelmed in the dark",
   arrow: "You were shot by a Rattler",
   kill: "You were struck down by a command",
+  fire: "You went up in flames",
+  explosion: "You blew up",
 };
 
 const PANORAMA_SEED = 20240611;
@@ -56,8 +61,10 @@ export class Game {
   readonly camera = new THREE.PerspectiveCamera(70, 1, 0.05, 1000);
   readonly input: Input;
   readonly audio = new Audio();
-  readonly settings: Settings = loadSettings();
+  private readonly touch: TouchControls;
+  readonly settings: Settings;
   readonly hud = new Hud();
+  private trailMap = new TrailMap();
   readonly menus: Menus;
   readonly containers: InventoryScreen;
   readonly sky = new Sky();
@@ -91,12 +98,13 @@ export class Game {
   private cpuMs = 0;
 
   constructor(mount: HTMLElement) {
+    const touch = prefersTouch();
+    this.settings = loadSettings(touch);
     this.root = h("div.bv-root");
     mount.append(this.root);
     this.canvas = h("canvas.bv-world");
     this.root.append(this.canvas);
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: false, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.info.autoReset = false;
 
     const textures = getTextures();
@@ -108,7 +116,6 @@ export class Game {
     this.scene.fog = new THREE.Fog(0xffffff, 60, 120);
 
     installUiTextures(this.root);
-    updateGuiScale(this.root);
     setClickSound(() => this.audio.click());
 
     this.menus = new Menus({
@@ -125,6 +132,7 @@ export class Game {
       cloudStatus: () => cloudSave.describe(),
       quitGame: () => this.quit(),
       resume: () => this.resume(),
+      toggleFullscreen: () => this.toggleFullscreen(),
       saveAndQuit: () => void this.saveAndQuit(),
       gameMode: () => this.session?.mode ?? null,
       respawn: () => this.respawn(),
@@ -146,7 +154,10 @@ export class Game {
       leaveWorld: () => this.leaveToTitle(),
       setGameMode: (mode) => {
         this.session?.setMode(mode);
-        this.hud.showHint(mode === "creative" ? "Creative: double-tap Space to fly, E for all blocks" : "Survival: mine and craft to get blocks");
+        const creativeHint = this.input.touchMode
+          ? "Double-tap up to fly · Backpack for blocks"
+          : "Creative: double-tap Space to fly, E for all blocks";
+        this.hud.showHint(mode === "creative" ? creativeHint : "Survival: mine and craft to get blocks");
       },
     });
     const game = this;
@@ -159,21 +170,34 @@ export class Game {
         this.audio.craft();
         this.session?.crafted(result.id, result.count);
       },
-      onSlotClick: () => {},
+      onSlotClick: () => this.audio.slot(),
       onSmeltTake: (furnace, taken) => this.session?.takeSmelted(furnace, taken),
     });
     this.chat.onSubmit = (text) => this.submitChat(text);
     this.chat.onClose = () => this.closeChat();
     this.root.append(this.hud.el, this.chat.el, this.containers.el, this.menus.el);
+    this.hud.el.append(this.trailMap.el);
     this.hud.visible = false;
 
     this.input = new Input(this.canvas);
+    this.touch = new TouchControls(this.input, this.root, this.canvas, this.hud.hotbar, {
+      pause: () => this.pause(),
+      inventory: () => this.openContainer("inventory"),
+      chat: () => this.openChat(""),
+      close: () => {
+        if (this.state === "container") this.closeContainer();
+        else if (this.state === "chat") this.chat.close();
+      },
+      map: () => this.toggleMap(),
+      changeMode: (touch) => this.setTouchMode(touch),
+    });
+    this.setTouchMode(touch);
     this.input.onLockChange = (locked) => this.onLockChange(locked);
     this.input.onLockError = () => {
-      if (this.state === "playing") this.hud.showClickToPlay = true;
+      if (this.state === "playing" && !this.input.active) this.hud.showClickToPlay = true;
     };
     this.canvas.addEventListener("mousedown", () => {
-      if (this.state === "playing" && !this.input.locked) this.input.requestLock();
+      if (this.state === "playing" && !this.input.active) this.input.requestLock();
     });
     document.addEventListener("keydown", (e) => this.onKeyDown(e));
     const unlockAudio = () => this.audio.unlock();
@@ -184,6 +208,7 @@ export class Game {
     window.addEventListener("message", (e) => this.onMessage(e));
     document.addEventListener("visibilitychange", () => {
       this.updateBackgroundTicker();
+      if (document.hidden) this.audio.setWorldAudible(false);
       if (document.visibilityState === "hidden") void this.session?.save().catch(() => {});
     });
     window.addEventListener("pagehide", () => void this.session?.save().catch(() => {}));
@@ -206,6 +231,17 @@ export class Game {
 
   /* ---------------------------------------------------------------- setup */
 
+  private setTouchMode(touch: boolean) {
+    this.touch.reset();
+    this.input.touchMode = touch;
+    this.root.classList.toggle("bv-touch-mode", touch);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, touch ? 1.25 : 2));
+    updateGuiScale(this.root);
+    if (touch) this.input.exitLock();
+    if (this.state === "playing") this.hud.showClickToPlay = !this.input.active;
+    this.touch.update(this.state);
+  }
+
   private resize() {
     const w = Math.max(1, this.root.clientWidth || window.innerWidth);
     const hgt = Math.max(1, this.root.clientHeight || window.innerHeight);
@@ -219,7 +255,7 @@ export class Game {
   private applySettings() {
     const s = this.settings;
     saveSettings(s);
-    this.audio.setVolumes(s.masterVolume, s.musicVolume);
+    this.audio.setVolumes(s.masterVolume, s.musicVolume, s.ambienceVolume);
     this.audio.setMusicEnabled(s.musicVolume > 0);
     if (this.session) this.session.mobRules = { mobs: s.mobs, peaceful: s.difficulty === "peaceful" };
   }
@@ -309,6 +345,7 @@ export class Game {
     if (guest) this.wireNet(guest);
     this.disposePanorama();
     this.session = session;
+    this.trailMap.reset(session);
     session.onSwing = () => this.viewModel.startSwing();
     session.onHint = (text) => this.hud.showHint(text);
     session.xp.onLevelUp = () => this.audio.levelUp();
@@ -320,7 +357,9 @@ export class Game {
     session.onLightning = () => {
       // Thunder follows the flash after a moment, like a strike some way off.
       const distance = Math.random();
-      setTimeout(() => this.audio.thunder(distance), 150 + distance * 1800);
+      setTimeout(() => {
+        if (this.session === session && this.state !== "paused") this.audio.thunder(distance);
+      }, 150 + distance * 1800);
     };
     this.scene.add(session.group);
     this.weatherFx = new WeatherRenderer({
@@ -424,7 +463,7 @@ export class Game {
       session.dispose();
       if (this.weatherFx) this.scene.remove(this.weatherFx.group);
       this.weatherFx = null;
-      this.audio.setRain(0);
+      this.audio.stopEnvironment();
       this.session = null;
     }
     this.input.captureKeys = false;
@@ -435,20 +474,28 @@ export class Game {
     if (reason) this.menus.showJoin(`Disconnected: ${reason}`);
   }
 
+  private startControls() {
+    this.hud.showClickToPlay = !this.input.touchMode;
+    if (!this.input.touchMode) this.input.requestLock();
+  }
+
   private enterWorld() {
+    this.hud.showHint(this.input.touchMode
+      ? "Swipe to look · Tap to use · Hold to mine"
+      : "M · Map    B · Mark camp    E · Inventory", 6);
     this.menus.hide();
     this.canvas.classList.remove("is-blurred");
     this.hud.visible = true;
     this.state = "playing";
     this.input.captureKeys = true;
-    this.hud.showClickToPlay = true;
-    this.input.requestLock();
+    this.startControls();
   }
 
   private onDeath() {
     const session = this.session;
     if (!session) return;
     if (this.state === "container") this.containers.close();
+    session.meta.lastFall = blockPosition(session.player.pos);
     this.state = "dead";
     this.input.captureKeys = false;
     this.expectUnlock = true;
@@ -459,11 +506,11 @@ export class Game {
 
   private respawn() {
     this.session?.respawn();
+    this.hud.showHint(this.input.touchMode ? "Tap the map to find where you fell" : "M · Map shows where you fell", 5);
     this.menus.hide();
     this.state = "playing";
     this.input.captureKeys = true;
-    this.hud.showClickToPlay = true;
-    this.input.requestLock();
+    this.startControls();
   }
 
   private async saveAndQuit() {
@@ -479,7 +526,7 @@ export class Game {
     session.dispose();
     if (this.weatherFx) this.scene.remove(this.weatherFx.group);
     this.weatherFx = null;
-    this.audio.setRain(0);
+    this.audio.stopEnvironment();
     this.session = null;
     this.updateBackgroundTicker();
     this.showTitle();
@@ -503,6 +550,7 @@ export class Game {
     if (this.state !== "playing") return;
     this.pausedAt = performance.now();
     this.state = "paused";
+    this.audio.setWorldAudible(false);
     this.input.captureKeys = false;
     this.expectUnlock = true;
     this.input.exitLock();
@@ -515,8 +563,21 @@ export class Game {
     this.menus.hide();
     this.state = "playing";
     this.input.captureKeys = true;
-    this.hud.showClickToPlay = true;
-    this.input.requestLock();
+    this.startControls();
+  }
+
+  /**
+   * Fullscreen with Esc held by the page (Chrome/Edge): Esc then reaches onKeyDown instead of
+   * the browser freeing the mouse, so the game unlocks itself and may re-lock without a click.
+   */
+  private toggleFullscreen() {
+    // Keyboard Lock only works in the top-level page, so when embedded the desktop window does it.
+    if (this.embedded) return this.post({ type: "blockvale:fullscreen" });
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else {
+      const keyboard = (navigator as Navigator & { keyboard?: { lock?(keys: string[]): Promise<void> } }).keyboard;
+      document.documentElement.requestFullscreen?.().then(() => keyboard?.lock?.(["Escape"])).catch(() => {});
+    }
   }
 
   private openContainer(mode: ContainerMode, furnace?: FurnaceState) {
@@ -535,10 +596,7 @@ export class Game {
     this.session?.containerClosed();
     this.state = "playing";
     this.input.captureKeys = true;
-    if (relock) {
-      this.hud.showClickToPlay = true;
-      this.input.requestLock();
-    }
+    if (relock) this.startControls();
   }
 
   /* ---------------------------------------------------------------- chat */
@@ -551,14 +609,14 @@ export class Game {
     this.input.exitLock();
     this.hud.showClickToPlay = false;
     this.chat.open(prefix);
+    if (this.input.touchMode) this.chat.input.focus();
   }
 
   private closeChat() {
     if (this.state !== "chat") return;
     this.state = "playing";
     this.input.captureKeys = true;
-    this.hud.showClickToPlay = true;
-    this.input.requestLock();
+    this.startControls();
   }
 
   private submitChat(text: string) {
@@ -588,7 +646,13 @@ export class Game {
       this.expectUnlock = false;
       return;
     }
-    if (this.state === "playing") this.pause();
+    if (this.state === "playing" && !this.input.touchMode) this.pause();
+  }
+
+  private toggleMap() {
+    this.settings.trailMap = !this.settings.trailMap;
+    this.audio.mapCue(this.settings.trailMap);
+    saveSettings(this.settings);
   }
 
   private onKeyDown(e: KeyboardEvent) {
@@ -625,7 +689,35 @@ export class Game {
       return;
     }
     if (e.repeat) return;
+    const plainKey = !e.ctrlKey && !e.metaKey && !e.altKey;
+    if (plainKey && !this.input.active && ["KeyI", "KeyJ", "KeyK", "KeyL"].includes(e.code)) {
+      this.input.keyboardLook = true;
+      this.hud.showClickToPlay = false;
+      this.hud.showHint("WASD to move · IJKL to look · Esc to pause", 5);
+      return;
+    }
+    if (plainKey && this.session && (e.code === "KeyM" || e.code === "KeyB")) {
+      const session = this.session;
+      if (e.code === "KeyM") {
+        return this.toggleMap();
+      } else {
+        if (!session.ready) return;
+        if (e.shiftKey) {
+          delete session.meta.camp;
+          this.hud.showHint("Camp marker cleared", 2);
+        } else {
+          session.meta.camp = blockPosition(session.player.pos);
+          this.settings.trailMap = true;
+          this.hud.showHint("Camp marked · Shift+B to clear", 3);
+        }
+        this.audio.mapCue(!e.shiftKey, true);
+        void session.save(undefined, false).catch(() => this.hud.showToast("Could not save marker", 3));
+      }
+      saveSettings(this.settings);
+      return;
+    }
     if (e.code === "KeyE") this.openContainer("inventory");
+    else if (e.code === "KeyF") this.toggleFullscreen();
     else if (e.code === "KeyT" || e.code === "Slash" || e.code === "NumpadDivide") {
       e.preventDefault();
       this.openChat(e.code === "KeyT" ? "" : "/");
@@ -655,6 +747,7 @@ export class Game {
     const s = this.settings;
     const session = this.session;
     let time = 1500;
+    this.audio.setWorldAudible(!document.hidden && (this.state === "playing" || this.state === "chat" || this.state === "container"));
 
     if (this.state === "title" && this.panorama) {
       const angle = this.elapsed * 0.035;
@@ -664,13 +757,13 @@ export class Game {
       time = 2200;
       this.setFov(s.fov, dt);
     } else if (session) {
-      const controls = this.state === "playing" && this.input.locked;
+      const controls = this.state === "playing" && this.input.active;
       // A world open to friends keeps running while you're in the menu.
       if ((this.state === "paused" || this.state === "saving") && !session.net) {
         session.world.update(session.player.pos.x, session.player.pos.z);
       } else {
         session.update(dt, this.input, controls, s.renderDistance);
-        if (controls) session.player.applyLook(this.input, s.sensitivity / 100);
+        if (controls) session.player.applyLook(this.input, s.sensitivity / 100, dt);
       }
       if ((this.state === "playing" || this.state === "container" || this.state === "chat") && session.vitals.dead) {
         if (this.state === "chat") {
@@ -733,6 +826,7 @@ export class Game {
     fog.near = u.u_fogNear.value;
     fog.far = underwater ? u.u_fogFar.value : u.u_fogFar.value * 2.4;
     this.hud.underwater.classList.toggle("bv-hidden", !underwater);
+    this.hud.onFire.classList.toggle("bv-hidden", !session?.burning || this.state === "loading");
     // Under water the sky disappears into the fog, as it would through murky water.
     this.sky.group.visible = !underwater && abyss < 0.85;
     if (underwater || abyss > 0.5) this.sky.clouds.visible = false;
@@ -765,13 +859,17 @@ export class Game {
       this.hud.updateHotbar(session.inventory, dt);
       this.hud.updateVitals(session.mode === "survival" ? session.vitals : null, session.inventory.armorPoints);
       this.hud.updateXp(session.mode === "survival" ? session.xp : null);
-      this.hud.minimal = this.hideHud || this.state === "dead";
-      this.hud.setDebug(this.showDebug ? this.debugLines(session) : null, this.showDebug ? this.debugRight(session) : []);
+      this.hud.minimal = this.hideHud || this.state === "dead" || this.state === "paused";
+      const debug = this.showDebug && this.state === "playing" && !this.hideHud;
+      this.hud.setDebug(debug ? this.debugLines(session) : null, debug ? this.debugRight(session) : []);
     }
-    this.hud.setFps(s.showFps && !this.showDebug ? `${Math.round(this.fps)} FPS` : null);
+    const showMap = s.trailMap && !this.showDebug && !this.hideHud && this.state === "playing";
+    this.trailMap.update(dt, showMap ? session : null);
+    this.hud.setFps(s.showFps && !this.showDebug && !this.hideHud && this.state === "playing" ? `${Math.round(this.fps)} FPS` : null);
     this.hud.tick(dt);
     this.containers.tick();
     this.chat.tick(dt);
+    this.touch.update(this.state);
     this.input.endFrame();
   }
 
@@ -881,6 +979,10 @@ export class Game {
     ];
     if (t) {
       lines.push(`Targeted Block: ${t.x}, ${t.y}, ${t.z}`, BLOCKS[t.id]?.name ?? "?");
+      if (isWire(t.id)) lines.push(`Power: ${wirePower(t.id)} / 15`);
+      if (isRepeater(t.id)) lines.push(`Delay: ${repeaterDelay(t.id) * 100} ms · Output: ${repeaterOn(t.id) ? 15 : 0}`);
+      if (isLever(t.id)) lines.push(switchOn(t.id) ? "On" : "Off");
+      if (isPiston(t.id)) lines.push(isExtended(t.id) ? "Extended" : "Retracted");
     }
     const held = session.inventory.held;
     if (held) lines.push("", `Held: ${getItem(held.id)?.name ?? "?"}`);

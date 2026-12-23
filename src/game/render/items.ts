@@ -134,12 +134,12 @@ function gem(light: string, mid: string, dark: string) {
   return finish(paint, "#123a38");
 }
 
-function dust(colors: string[]) {
+function dust(colors: string[], outline = "#2a0606") {
   const paint: Paint = new Map();
   for (const [x, y] of [[6, 9], [7, 8], [8, 9], [9, 8], [10, 9], [5, 10], [7, 10], [9, 10], [11, 10], [6, 11], [8, 11], [10, 11], [8, 7], [7, 12], [9, 12]]) {
     paint.set(key(x, y), colors[(x + y) % colors.length]);
   }
-  return finish(paint, "#2a0606");
+  return finish(paint, outline);
 }
 
 function lump(colors: string[], outline: string) {
@@ -352,6 +352,17 @@ function armor(slot: number, m: (typeof MATERIALS)["wood"]) {
   return finish(paint, "#2e2e2e");
 }
 
+/** A steel striker (a C-shaped ring) with a chip of flint beside it. */
+function flintAndSteel() {
+  const paint: Paint = new Map();
+  const ring = ["..xxxx..", ".x....x.", "x......x", "x.......", "x.......", "x......x", ".x....x.", "..xxxx.."];
+  ring.forEach((row, y) => [...row].forEach((ch, x) => ch === "x" && paint.set(key(x + 2, y + 2), x + y < 6 ? "#f0f0f0" : y > 5 ? "#8f8f8f" : "#cfcfcf")));
+  for (const [x, y] of [[10, 9], [11, 9], [9, 10], [10, 10], [11, 10], [12, 10], [9, 11], [10, 11], [11, 11], [12, 11], [10, 12], [11, 12], [12, 12], [11, 13]]) {
+    paint.set(key(x, y), (x + y) % 3 ? "#3a3a3a" : "#5a5a5a");
+  }
+  return finish(paint, "#1a1a1a");
+}
+
 /** Bow sprites at four draw stages, for the held view while charging. */
 export function bowSprite(draw: number) {
   return bow(draw);
@@ -383,6 +394,9 @@ export function itemSprite(id: number): Pixels {
     case I.REDSTONE: p = dust(["#ff3a2a", "#c41a12", "#8a0e0a"]); break;
     case I.CLAY_BALL: p = lump(["#a4a8b8", "#b4b8c6", "#8e92a2"], "#3a3c46"); break;
     case I.FLINT: p = lump(["#3a3a3a", "#5a5a5a", "#2a2a2a"], "#101010"); break;
+    case I.GUNPOWDER: p = dust(["#7a7a7a", "#9a9a9a", "#5c5c5c", "#b0b0b0"], "#2a2a2a"); break;
+    case I.FLINT_AND_STEEL: p = flintAndSteel(); break;
+    case I.ENDER_PEARL: p = food(["..xxxx..", ".xyyxxx.", "xyzxxxxx", "xyxxxxxx", "xxxxxxww", "xxxxxwww", ".xxxwww.", "..wwww.."], { x: "#1f6f63", y: "#7fe0c8", z: "#d8fff4", w: "#124a42" }, "#06231f", 4); break;
     case I.WHEAT: p = wheatItem(); break;
     case I.SEEDS: p = seeds(); break;
     case I.SNOWBALL: p = food(["..xxxx..", ".xyyxxx.", "xyyxxxxx", "xyxxxxxx", "xxxxxxxz", "xxxxxxzz", ".xxxxzz.", "..zzzz.."], { x: "#eef4f8", y: "#ffffff", z: "#b9c9d6" }, "#5f7686", 4); break;

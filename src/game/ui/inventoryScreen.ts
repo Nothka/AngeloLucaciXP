@@ -1,4 +1,4 @@
-import { CREATIVE_ITEMS, I, getItem } from "../world/blocks";
+import { B, CREATIVE_ITEMS, I, getItem } from "../world/blocks";
 import { itemIcon } from "../render/items";
 import { matchRecipe } from "../items/crafting";
 import { SMELT_SECONDS, fuelSeconds, smeltResult } from "../items/smelting";
@@ -12,6 +12,19 @@ export type ContainerMode = "inventory" | "crafting" | "creative" | "furnace";
 
 /** Visible rows of the creative palette; the wheel or scrollbar moves through the rest. */
 const PALETTE_ROWS = 5;
+const CIRCUIT_TIPS: Record<number, string> = {
+  [I.REDSTONE]: "15 signal levels · F3 to inspect",
+  [B.REDSTONE_BLOCK]: "Always supplies power",
+  [B.REDSTONE_TORCH]: "Turns off if its support is powered",
+  [B.LEVER]: "Right-click to toggle power",
+  [B.BUTTON]: "Sends a one-second pulse",
+  [B.PRESSURE_PLATE]: "Step on it to supply power",
+  [B.REPEATER]: "Boosts to 15 · Right-click for delay",
+  [B.REDSTONE_LAMP]: "Lights up when powered",
+  [B.PISTON]: "Faces you · Pushes up to 12 blocks",
+  [B.STICKY_PISTON]: "Pulls one block · Clay ball over piston",
+  [B.TNT]: "A redstone signal lights the fuse",
+};
 const PALETTE_ROWS_TOTAL = Math.ceil(CREATIVE_ITEMS.length / 9);
 
 export interface ContainerHost {
@@ -128,6 +141,28 @@ export class InventoryScreen {
 
   private addSlot(ref: SlotRef, x: number, y: number, big = false) {
     const el = h(`div.bv-slot${big ? ".is-big" : ""}` as "div", { style: `left:${px(x)};top:${px(y)}` });
+    el.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse") return;
+      e.preventDefault();
+      if (!e.isPrimary) return;
+      el.setPointerCapture(e.pointerId);
+      const row = this.scroll;
+      const slotHeight = el.getBoundingClientRect().height;
+      let moved = false;
+      el.onpointermove = (ev) => {
+        if (ev.pointerId !== e.pointerId) return;
+        const dy = e.clientY - ev.clientY;
+        if (Math.hypot(ev.clientX - e.clientX, dy) > 9) moved = true;
+        if (moved && ref.kind === "pal") this.scrollTo(row + Math.round(dy / slotHeight));
+      };
+      el.onpointerup = (ev) => {
+        if (ev.pointerId !== e.pointerId || moved) return;
+        this.click(ref, ev.timeStamp - e.timeStamp >= 400 ? 2 : 0, false);
+      };
+      el.onlostpointercapture = (ev) => {
+        if (ev.pointerId === e.pointerId) el.onpointermove = el.onpointerup = null;
+      };
+    });
     el.addEventListener("mousedown", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -218,6 +253,14 @@ export class InventoryScreen {
       this.addInventoryRows(83);
     } else {
       this.label("Creative Inventory", 8, 6);
+      const circuits = h("button.bv-panel-label.bv-redstone-link", { type: "button" }, "Redstone");
+      circuits.addEventListener("click", () => {
+        this.host.onSlotClick();
+        const row = Math.floor(CREATIVE_ITEMS.indexOf(I.REDSTONE) / 9);
+        this.scrollTo(this.scroll === row ? 0 : row);
+        circuits.blur();
+      });
+      this.panel.append(circuits);
       for (let i = 0; i < PALETTE_ROWS * 9; i++) this.addSlot({ kind: "pal", index: i }, 7 + (i % 9) * 18, 16 + Math.floor(i / 9) * 18);
       const bar = h("div.bv-scrollbar", { style: `left:${px(172)};top:${px(16)};height:${px(PALETTE_ROWS * 18)}` });
       this.thumb = h("div.bv-scrollbar-thumb");
@@ -519,6 +562,7 @@ export class InventoryScreen {
     if (!this.isOpen) return;
     for (const { el, ref } of this.slotEls.values()) renderStack(el, this.get(ref));
     renderStack(this.cursorEl, this.cursor);
+    this.cursorEl.dataset.name = this.cursor ? getItem(this.cursor.id)?.name ?? "" : "";
     if (this.mode === "inventory") playerPortrait().setArmor(this.host.inventory.armor.map((s) => s?.id ?? 0));
     this.updateTooltip();
   }
@@ -531,13 +575,18 @@ export class InventoryScreen {
     }
     const item = getItem(s.id);
     this.tooltip.replaceChildren(item?.name ?? "?");
+    const tip = CIRCUIT_TIPS[s.id];
+    if (tip) this.tooltip.append(h("small", {}, tip));
     if (item?.tool) this.tooltip.append(h("small", {}, `${item.tool.type} · speed ×${item.tool.speed}`));
     this.tooltip.classList.remove("bv-hidden");
     this.positionTooltip();
   }
 
   private positionTooltip() {
-    this.tooltip.style.left = `${this.mouse.x + 14}px`;
-    this.tooltip.style.top = `${this.mouse.y - 22}px`;
+    if (this.tooltip.classList.contains("bv-hidden")) return;
+    const { offsetWidth: width, offsetHeight: height } = this.tooltip;
+    const left = this.mouse.x + 14 + width < window.innerWidth ? this.mouse.x + 14 : this.mouse.x - width - 14;
+    this.tooltip.style.left = `${Math.max(0, left)}px`;
+    this.tooltip.style.top = `${Math.max(0, Math.min(this.mouse.y - 22, window.innerHeight - height))}px`;
   }
 }

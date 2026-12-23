@@ -4,6 +4,10 @@ import type { Experience } from "../player/experience";
 import { itemIcon } from "../render/items";
 import { getItem } from "../world/blocks";
 import { h, px } from "./dom";
+import { fireTexture } from "../entities/mobModels";
+
+/** The animated flame frames as an image strip, for the on-fire overlay. */
+const fireStrip = () => (fireTexture().image as HTMLCanvasElement).toDataURL();
 
 /** Renders an item stack into a slot element (shared with inventory screens). */
 export function renderStack(target: HTMLElement, stack: ItemStack | null) {
@@ -26,7 +30,7 @@ export function renderStack(target: HTMLElement, stack: ItemStack | null) {
 
 export class Hud {
   readonly el: HTMLDivElement;
-  private hotbar: HTMLDivElement;
+  readonly hotbar: HTMLDivElement;
   private selector: HTMLDivElement;
   private slots: HTMLDivElement[] = [];
   private heldName: HTMLDivElement;
@@ -41,6 +45,8 @@ export class Hud {
   private toast: HTMLDivElement;
   private toastTimer = 0;
   readonly underwater: HTMLDivElement;
+  /** Flames licking up the screen while the player is on fire. */
+  readonly onFire: HTMLDivElement;
   private clickToPlay: HTMLDivElement;
   private crosshair: HTMLDivElement;
   private vignette: HTMLDivElement;
@@ -61,6 +67,8 @@ export class Hud {
 
   constructor() {
     this.underwater = h("div.bv-underwater.bv-hidden");
+    this.onFire = h("div.bv-on-fire.bv-hidden");
+    this.onFire.style.backgroundImage = `url(${fireStrip()})`;
     this.vignette = h("div.bv-vignette");
     this.crosshair = h("div.bv-crosshair");
     this.selector = h("div.bv-hotbar-selector");
@@ -100,9 +108,9 @@ export class Hud {
     this.debugRight = h("div.bv-debug.is-right.bv-text");
     this.fps = h("div.bv-fps.bv-text.bv-hidden");
     this.toast = h("div.bv-toast.bv-text");
-    this.clickToPlay = h("div.bv-click-to-play.bv-text.bv-hidden", {}, "Click to continue");
+    this.clickToPlay = h("div.bv-click-to-play.bv-text.bv-hidden", {}, "Click to play or use IJKL to look");
     this.el = h("div.bv-layer.bv-hud", {},
-      this.underwater, this.hurt, this.vignette, this.crosshair, this.hotbar, this.xpBar, this.vitalsEl, this.heldName, this.hintBar,
+      this.underwater, this.onFire, this.hurt, this.vignette, this.crosshair, this.hotbar, this.xpBar, this.vitalsEl, this.heldName, this.hintBar,
       this.debugLeft, this.debugRight, this.fps, this.toast, this.clickToPlay, this.toasts);
     this.el.style.pointerEvents = "none";
   }
@@ -113,8 +121,8 @@ export class Hud {
 
   /** F1: hide everything but the world. */
   set minimal(v: boolean) {
-    for (const node of [this.crosshair, this.hotbar, this.heldName, this.vignette]) node.classList.toggle("bv-hidden", v);
-    this.vitalsEl.style.visibility = v ? "hidden" : "";
+    for (const node of [this.crosshair, this.hotbar, this.heldName, this.vignette, this.hintBar]) node.classList.toggle("bv-hidden", v);
+    this.xpBar.style.visibility = this.vitalsEl.style.visibility = v ? "hidden" : "";
   }
 
   set showClickToPlay(v: boolean) {

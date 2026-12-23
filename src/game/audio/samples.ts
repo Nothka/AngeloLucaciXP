@@ -7,7 +7,12 @@ import { prepareSample, splitCalls, type PrepareOptions } from "./sampleProcessi
  * of "block/stone_dig". An event ending in "_calls" holds several calls in
  * one recording, which are split into separate takes of the event.
  */
-const FILES = import.meta.glob("./sounds/*/*.{mp3,wav}", { query: "?url", import: "default", eager: true }) as Record<string, string>;
+// The menu click and pickup pop are synthesized in foley.ts.
+const FILES = import.meta.glob([
+  "./sounds/*/*.{mp3,wav}",
+  "!./sounds/player/pop-*",
+  "!./sounds/sfx/click-*",
+], { query: "?url", import: "default", eager: true }) as Record<string, string>;
 
 interface Source {
   url: string;
@@ -22,6 +27,15 @@ for (const [path, url] of Object.entries(FILES)) {
   const key = `${m[1]}/${split ? m[2].slice(0, -"_calls".length) : m[2]}`;
   GROUPS.set(key, [...(GROUPS.get(key) ?? []), { url, split }]);
 }
+
+/** Keep the useful attack of rapidly repeated actions. The next bite arrives in 220 ms. */
+const CLIP_SECONDS: Record<string, number> = {
+  "player/eat": 0.19,
+  "player/burp": 0.42,
+  "sfx/bow": 0.38,
+  "sfx/splash": 0.64,
+  "sfx/door_open": 0.68,
+};
 
 /** Folders holding mob voices: these are shortened a little and borrow related events. */
 const MOB_FOLDERS = new Set(["cow", "pig", "sheep", "chicken", "zombie", "skeleton", "spider"]);
@@ -43,13 +57,9 @@ export class SampleBank {
       [...GROUPS].map(async ([key, sources]) => {
         const [folder, event] = key.split("/");
         const mob = MOB_FOLDERS.has(folder);
-        // Mob calls and the player's voice: one call (mob calls shortened a little).
-        // Footsteps, impacts and effects keep their whole sound and its tail.
-        const opts = mob
+        const opts: PrepareOptions = mob
           ? { maxSeconds: event === "idle" ? 3 : 2.2, keep: CLIP_KEEP }
-          : folder === "player"
-            ? { maxSeconds: 1.2, keep: 1 }
-            : { maxSeconds: 1.2, keep: 1, threshold: 0.02, oneCall: false };
+          : { maxSeconds: CLIP_SECONDS[key] ?? 1.2, threshold: 0.02, oneCall: folder === "player" };
         const lists = await Promise.all(sources.map((s) => this.fetchOne(ctx, s, opts)));
         this.buffers.set(key, lists.flat());
       }),

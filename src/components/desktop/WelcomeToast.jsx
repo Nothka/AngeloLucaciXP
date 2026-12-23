@@ -18,7 +18,7 @@ const WelcomeToast = ({ onClose, onOpenAbout, onOpenProjects }) => {
       </div>
       <div className="welcome-toast__body">
         <p className="welcome-toast__text">
-          A faithful XP-inspired interface, custom-built to showcase my work and attention to detail.
+          Explore my work in React, Vue and Three.js. Double-click an icon or tap it on a touchscreen.
         </p>
 
         <p className="welcome-toast__links">

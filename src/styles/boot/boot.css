@@ -110,7 +110,7 @@ font-family: var(--xp-font-pixel);
   display: flex;
   gap: 3px;
   transform: translateY(-50%);
-  animation: boot-block 2.8s linear infinite;
+  animation: boot-block 1.45s linear infinite;
 }
 
 .boot-bar-block {
@@ -200,4 +200,11 @@ font-family: var(--xp-font-pixel);
   .boot-status {
     font-size: 11px;
   }
+}
+
+.boot-footnote { border: none; background: none; cursor: pointer; }
+.boot-footnote .boot-touch { display: none; }
+@media (pointer: coarse), (max-width: 768px) {
+  .boot-footnote .boot-touch { display: inline; }
+  .boot-footnote .boot-key { display: none; }
 }

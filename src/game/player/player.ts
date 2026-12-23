@@ -55,7 +55,7 @@ export class Player {
   readonly height = PLAYER_HEIGHT;
   private readonly solid: SolidAt;
 
-  constructor(private world: World) {
+  constructor(private world: Pick<World, "getBlock" | "isLoaded">) {
     this.solid = solidTester(world);
   }
 
@@ -81,11 +81,13 @@ export class Player {
     this.fallStart = y;
   }
 
-  /** Mouse look. Sensitivity 1 = 0.0022 rad per mouse count. */
-  applyLook(input: Input, sensitivity: number) {
+  applyLook(input: Input, sensitivity: number, dt: number) {
     const k = 0.0022 * sensitivity;
-    this.yaw -= input.mouseDX * k;
-    this.pitch = Math.max(-Math.PI / 2 + 0.001, Math.min(Math.PI / 2 - 0.001, this.pitch - input.mouseDY * k));
+    const turn = input.keyboardLook ? dt * 2.2 * sensitivity : 0;
+    const dx = Number(input.keys.has("KeyL")) - Number(input.keys.has("KeyJ"));
+    const dy = Number(input.keys.has("KeyK")) - Number(input.keys.has("KeyI"));
+    this.yaw -= input.mouseDX * k + dx * turn;
+    this.pitch = Math.max(-Math.PI / 2 + 0.001, Math.min(Math.PI / 2 - 0.001, this.pitch - input.mouseDY * k - dy * turn));
   }
 
   update(dt: number, input: Input, controlsEnabled: boolean) {
@@ -96,19 +98,23 @@ export class Player {
     }
     if (this.mode !== "creative") this.flying = false;
 
-    const forward = (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0) - (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0);
-    const strafe = (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) - (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0);
+    const touch = controlsEnabled && input.touchMode;
+    const forward = Number(keys.has("KeyW") || keys.has("ArrowUp"))
+      - Number(keys.has("KeyS") || keys.has("ArrowDown")) - (touch ? input.stickY : 0);
+    const strafe = Number(keys.has("KeyD") || keys.has("ArrowRight"))
+      - Number(keys.has("KeyA") || keys.has("ArrowLeft")) + (touch ? input.stickX : 0);
+    const jumping = keys.has("Space") || (touch && input.pressed.has("Space"));
     this.sneaking = !this.flying && (keys.has("ShiftLeft") || keys.has("ShiftRight"));
     // Not Ctrl: Ctrl+W closes the tab on Windows/Linux, and Control-click is right click on a Mac.
-    const sprintKey = keys.has("AltLeft") || keys.has("AltRight");
+    const sprintKey = (touch && input.stickY < -0.9) || keys.has("AltLeft") || keys.has("AltRight");
     if (forward > 0 && (sprintKey || (controlsEnabled && input.doubleTapped("KeyW"))) && !this.sneaking) this.sprinting = true;
-    if (forward <= 0 || this.sneaking || (this.horizontalCollision && !this.flying)) this.sprinting = false;
+    if (forward <= 0 || (touch && input.stickY !== 0 && !sprintKey) || this.sneaking || (this.horizontalCollision && !this.flying)) this.sprinting = false;
 
     this.accumulator = Math.min(this.accumulator + dt, 0.25);
     while (this.accumulator >= STEP) {
       this.accumulator -= STEP;
       this.prevPos.copy(this.pos);
-      this.step(STEP, forward, strafe, keys.has("Space"), this.sneaking || keys.has("ShiftLeft"));
+      this.step(STEP, forward, strafe, jumping, this.sneaking || keys.has("ShiftLeft"));
     }
   }
 

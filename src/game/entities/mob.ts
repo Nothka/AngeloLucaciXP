@@ -46,6 +46,8 @@ export class Mob implements Body, Attackable {
   /** >= 0 while the death animation plays. */
   deathTime = -1;
   burning = false;
+  /** Seconds left on fire after touching flames (water puts it out). */
+  fireTime = 0;
   /** Weapon of the last hit, so kills can be credited. */
   lastWeapon = -1;
   killedByPlayer = false;
@@ -73,6 +75,12 @@ export class Mob implements Body, Attackable {
   strafeTimer = 0;
   /** Seconds left of being provoked (neutral mobs). */
   angry = 0;
+  /** Voidwalkers: seconds a player has held its gaze, mouth open and shaking when provoked, and teleport timing. */
+  stareTime = 0;
+  screaming = false;
+  pendingTeleport = false;
+  teleportCooldown = 0;
+  wetTimer = 0;
 
   // AI bookkeeping.
   wanderTimer = 0;
@@ -171,6 +179,8 @@ export class Mob implements Body, Attackable {
     }
     if (!this.hostile) this.panicTime = 4;
     else if (source.weapon >= 0) this.angry = 30;
+    // Voidwalkers blink away from anything that hurts them.
+    if (this.def.neutral) this.pendingTeleport = true;
     if (this.health <= 0) this.deathTime = 0;
     this.hurtCount++;
     // Pain interrupts the idle chatter: a hurt sound now, then the quiet period again.

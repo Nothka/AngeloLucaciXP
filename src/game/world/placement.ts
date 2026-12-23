@@ -1,4 +1,4 @@
-import { ATTACH_DIRS, B, BLOCKS, I, buttonBlock, doorBlock, getItem, leverBlock, torchOn, type AttachFace } from "./blocks";
+import { HORIZONTAL, ATTACH_DIRS, B, BLOCKS, I, buttonBlock, doorBlock, getItem, leverBlock, torchOn, type AttachFace } from "./blocks";
 
 export interface PlaceHit {
   x: number;
@@ -27,7 +27,7 @@ export function doorFacing(yaw: number) {
  * to the face that was clicked; this only decides which state they take.
  * Returns null when the item cannot be placed there.
  */
-export function placementFor(itemId: number, hit: PlaceHit, yaw: number): PlannedCell[] | null {
+export function placementFor(itemId: number, hit: PlaceHit, yaw: number, pitch = 0): PlannedCell[] | null {
   const clickedReplaceable = BLOCKS[hit.id]?.replaceable;
   const x = clickedReplaceable ? hit.x : hit.x + hit.nx;
   const y = clickedReplaceable ? hit.y : hit.y + hit.ny;
@@ -43,8 +43,16 @@ export function placementFor(itemId: number, hit: PlaceHit, yaw: number): Planne
   };
 
   switch (itemId) {
+    case B.PISTON:
+    case B.STICKY_PISTON: {
+      // The pushing face points toward the builder, including when aiming up or down.
+      const face = Math.abs(pitch) > Math.PI / 4 ? (pitch < 0 ? 2 : 3) : HORIZONTAL[doorFacing(yaw)] ^ 1;
+      return [{ x, y, z, id: itemId + face }];
+    }
+    case B.REPEATER:
+      return [{ x, y, z, id: B.REPEATER + doorFacing(yaw) * 8 }];
     case B.LEVER: {
-      const f = attachFace();
+      const f = hit.ny === -1 && !clickedReplaceable ? 5 : attachFace();
       return f === null ? null : [{ x, y, z, id: leverBlock(f, false) }];
     }
     case B.TORCH:

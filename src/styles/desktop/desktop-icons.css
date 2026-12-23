@@ -1,49 +1,26 @@
-/* iconițe desktop */
-
 .desktop-icons {
   position: absolute;
   inset: 0;
   z-index: 1;
 }
 
-.icon {
+.desktop-icons .icon {
   position: absolute;
-  width: 110px;
-  text-align: center;
+  width: 94px;
+  padding: 2px;
   user-select: none;
   cursor: default;
   background: none;
-  border: 1px solid transparent;
+  border: none;
   color: #fff;
-  padding: 4px;
-}
-
-.icon:hover {
-  background: rgba(0, 0, 255, 0.1);
-  border: 1px solid rgba(0, 0, 255, 0.2);
-}
-
-.icon.active {
-  background: rgba(36, 80, 255, 0.3);
-  border: 1px solid rgba(0, 0, 255, 0.4);
-}
-
-.icon.is-selected {
-  background: rgba(36, 80, 255, 0.3);
-  border: 1px solid rgba(0, 0, 255, 0.4);
-}
-
-.icon.is-drop-target {
-  background: rgba(42, 179, 76, 0.26);
-  border: 1px solid rgba(52, 176, 70, 0.72);
+  text-align: center;
+  touch-action: manipulation;
 }
 
 .icon-img {
-  width: 46px;
-
-  margin: 0 auto 6px;
-  display: grid;
-  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin: 0 auto 4px;
 }
 
 .icon-img img {
@@ -52,37 +29,22 @@
   object-fit: contain;
 }
 
-.icon span {
-  font-size: 13px;
-  text-shadow: 1px 1px 2px #000;
+.desktop-icons .icon span {
+  display: inline-block;
+  padding: 1px 3px;
+  font-size: 12px;
+  line-height: 15px;
+  text-shadow: 1px 1px 2px #000, 0 1px 3px #000;
 }
 
-@media (max-width: 768px) {
-  .icon {
-    width: 90px;
-    padding: 2px;
-  }
-
-  .icon-img {
-    width: 34px;
-    margin: 0 auto 4px;
-  }
-
-  .icon span {
-    font-size: 11px;
-  }
+.icon:is(.is-selected, .is-drop-target) img {
+  filter: sepia(1) saturate(4) hue-rotate(174deg) brightness(.77);
 }
-
-@media (max-width: 480px) {
-  .icon {
-    width: 78px;
-  }
-
-  .icon-img {
-    width: 30px;
-  }
-
-  .icon span {
-    font-size: 10px;
-  }
+.desktop-icons .icon:is(.is-selected, .is-drop-target) span {
+  background: #316ac5;
+  text-shadow: none;
+}
+.desktop-icons .icon.active span { outline: 1px dotted #fff; }
+@media (pointer: coarse) {
+  .desktop-icons .icon { cursor: pointer; }
 }

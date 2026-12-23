@@ -27,7 +27,7 @@ body {
     transparent var(--scanline-size)
   );
   mix-blend-mode: multiply;
-  opacity: 0.5;
+  opacity: var(--scan-opacity, 0.1);
 }
 
 /* Pixel grid + vignette */
@@ -46,19 +46,5 @@ body {
     var(--pixel-size) var(--pixel-size),
     var(--pixel-size) var(--pixel-size);
   mix-blend-mode: soft-light;
-  opacity: 0.55;
-}
-
-@media (max-width: 768px) {
-  body {
-    --pixel-size: 3px;
-    --scanline-size: 3px;
-  }
-}
-
-@media (max-width: 600px) {
-  body {
-    --pixel-size: 3px;
-    --scanline-size: 3px;
-  }
+  opacity: var(--grid-opacity, 0.12);
 }

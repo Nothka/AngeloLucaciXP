@@ -180,6 +180,8 @@ export class Spawner {
         const light = w.getLight(mx, y, mz);
         if (category === "monster") {
           if (!isHostileSpot(blockAt, mx, y, mz) || !canSpawnHostile(light & 15, Math.max(0, (light >> 4) - (env.skyDim ?? 0)), env.timeTicks)) continue;
+          // Tall mobs (voidwalkers) need a third free block above.
+          if (def.height > 2 && !isFree(w.getBlock(mx, y + 2, mz))) continue;
         } else {
           if (w.getBlock(mx, y - 1, mz) !== B.GRASS || !isFree(w.getBlock(mx, y, mz)) || !isFree(w.getBlock(mx, y + 1, mz))) continue;
           if (!canSpawnPassive(light & 15, light >> 4)) continue;

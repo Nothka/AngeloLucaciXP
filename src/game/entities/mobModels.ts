@@ -13,7 +13,7 @@ import { SHEEP_COLORS, type MobType } from "./mobTypes";
 
 type Face = "side" | "top" | "bottom" | "front" | "back";
 type Painter = (p: Pixels, face: Face, rand: () => number) => void;
-type Anim = "none" | "legA" | "legB" | "armA" | "armB" | "wingA" | "wingB" | "head" | "spiderA" | "spiderB";
+type Anim = "none" | "legA" | "legB" | "armA" | "armB" | "wingA" | "wingB" | "head" | "spiderA" | "spiderB" | "jaw";
 
 interface PartDef {
   size: [number, number, number];
@@ -32,6 +32,8 @@ interface PartDef {
   baseRotZ?: number;
   /** Transparent pixels are cut out (thin props like a bow). */
   cutout?: boolean;
+  /** Always at full brightness, never tinted (glowing eyes). */
+  glow?: boolean;
 }
 
 const FACES: Face[] = ["side", "top", "bottom", "front", "back"];
@@ -190,6 +192,14 @@ const spiderHead: Painter = (p, f, r) => {
 };
 const spiderLeg = noise(["#2f2925", "#3b332e", "#25201c"]);
 
+const VOID = ["#151515", "#111111", "#1a1a1a", "#0d0d0d"];
+const voidSkin: Painter = (p, f, r) => {
+  noise(VOID)(p, f, r);
+  for (let k = 0; k < 4; k++) p.set(Math.floor(r() * 16), Math.floor(r() * 16), "#24182c");
+};
+/** Two glowing purple eyes, painted as columns so any face height shows them. */
+const voidEyes: Painter = (p) => p.fill((x) => (x >= 1 && x <= 6) || (x >= 9 && x <= 14) ? (x === 3 || x === 12 ? "#f4c8ff" : "#cc33f2") : null);
+
 const B = (size: [number, number, number], pivot: [number, number, number], offset: [number, number, number], paint: Painter, anim: Anim = "none", extra: Partial<PartDef> = {}): PartDef => ({ size, pivot, offset, paint, anim, ...extra });
 
 /** Four-legged body plan shared by the farm animals. */
@@ -243,6 +253,17 @@ const MODELS: Record<MobType, PartDef[]> = {
     // Bow in the right hand, following that arm.
     B([1, 14, 6], [5, 22, 0], [0, -10, 1], bowProp, "armB", { cutout: true }),
   ],
+  // Long, thin limbs; the head (and eyes) lift off the jaw when it is provoked.
+  enderman: [
+    B([8, 8, 8], [0, 39, 0], [0, 4, 0], voidSkin, "jaw"),
+    B([8, 1, 0.3], [0, 39, 0], [0, 4.5, 4.1], voidEyes, "jaw", { cutout: true, glow: true }),
+    B([7.6, 3, 7.6], [0, 39, 0], [0, 1.5, 0], voidSkin),
+    B([8, 12, 4], [0, 27, 0], [0, 6, 0], voidSkin),
+    B([2, 28, 2], [-5, 38, 0], [0, -13, 0], voidSkin, "armA"),
+    B([2, 28, 2], [5, 38, 0], [0, -13, 0], voidSkin, "armB"),
+    B([2, 27, 2], [-2, 27, 0], [0, -13.5, 0], voidSkin, "legA"),
+    B([2, 27, 2], [2, 27, 0], [0, -13.5, 0], voidSkin, "legB"),
+  ],
   spider: [
     B([6, 6, 6], [0, 6, 0], [0, 0, 0], spiderBody),
     B([10, 8, 12], [0, 7, -3], [0, 0, -6], spiderBody),
@@ -292,10 +313,10 @@ function partTexture(def: PartDef, seed: number): THREE.Texture {
 }
 
 const MAX_PER_TYPE = 192;
-const FIRE_FRAMES = 8;
+export const FIRE_FRAMES = 8;
 
 /** A looping strip of flame frames, painted from layered sine "tongues" that rise each frame. */
-function fireTexture(): THREE.Texture {
+export function fireTexture(): THREE.Texture {
   const canvas = document.createElement("canvas");
   canvas.width = 16;
   canvas.height = 16 * FIRE_FRAMES;
@@ -370,6 +391,7 @@ export class MobRenderer {
   private q = new THREE.Quaternion();
   private euler = new THREE.Euler();
   private scale = new THREE.Vector3();
+  private shake = new THREE.Vector3();
   private fire: THREE.InstancedMesh;
   private fireTex: THREE.Texture;
 
@@ -419,9 +441,10 @@ export class MobRenderer {
       const swing = Math.sin(mob.walkPhase) * 0.8 * mob.moveAmount;
       const tilt = mob.dead ? Math.min(1, mob.deathTime / 0.5) * (Math.PI / 2) : 0;
       const s = mob.scale / 16;
-      // Root: feet position, facing, death tilt, pixel scale.
+      // Root: feet position, facing, death tilt, pixel scale. A screaming voidwalker shakes.
       this.euler.set(0, mob.yaw, tilt, "YXZ");
-      this.m.compose(mob.pos, this.q.setFromEuler(this.euler), this.scale.set(s, s, s));
+      const root = mob.screaming ? this.shake.set(mob.pos.x + (Math.random() - 0.5) * 0.06, mob.pos.y, mob.pos.z + (Math.random() - 0.5) * 0.06) : mob.pos;
+      this.m.compose(root, this.q.setFromEuler(this.euler), this.scale.set(s, s, s));
       // Colour work is done once per mob in linear space; parts only multiply.
       let br = srgbToLinear(brightness), bg = br, bb = br;
       if (hurt) { bg *= 0.12; bb *= 0.12; br = Math.min(1, br * 1.8 + 0.03); }
@@ -460,11 +483,13 @@ export class MobRenderer {
           rz = def.anim === "wingA" ? -flap : flap;
         }
         this.tmp.makeRotationFromEuler(this.euler.set(rx, ry, rz, "YXZ"));
-        this.tmp.setPosition(def.pivot[0], def.pivot[1], def.pivot[2]);
+        const lift = def.anim === "jaw" && mob.screaming ? 2.5 : 0;
+        this.tmp.setPosition(def.pivot[0], def.pivot[1] + lift, def.pivot[2]);
         this.tmp.premultiply(this.m);
         mesh.setMatrixAt(n, this.tmp);
 
-        if (def.tint) this.color.setRGB(br * wool[0], bg * wool[1], bb * wool[2]);
+        if (def.glow) this.color.setRGB(1, 1, 1);
+        else if (def.tint) this.color.setRGB(br * wool[0], bg * wool[1], bb * wool[2]);
         else this.color.setRGB(br, bg, bb);
         mesh.setColorAt(n, this.color);
       });

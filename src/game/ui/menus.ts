@@ -20,6 +20,7 @@ export interface MenuHost {
   cloudStatus?(): string;
   quitGame(): void;
   resume(): void;
+  toggleFullscreen(): void;
   saveAndQuit(): void;
   gameMode(): GameMode | null;
   respawn(): void;
@@ -56,7 +57,7 @@ export class Menus {
     this.current = name;
     this.el.replaceChildren(screen);
     const first = screen.querySelector<HTMLElement>("input, .bv-btn:not(:disabled)");
-    if (first?.tagName === "INPUT") first.focus();
+    if (first?.tagName === "INPUT" && !this.el.closest(".bv-touch-mode")) first.focus();
   }
 
   hide() {
@@ -265,7 +266,9 @@ export class Menus {
       modeHint.textContent =
         mode === "survival"
           ? "Gather resources, craft tools and build. Blocks take time to break."
-          : "Unlimited blocks, instant breaking. Double-tap Space to fly.";
+          : this.el.closest(".bv-touch-mode")
+            ? "Unlimited blocks, instant breaking. Double-tap up to fly."
+            : "Unlimited blocks, instant breaking. Double-tap Space to fly.";
     };
     renderMode();
     const create = () => this.host.createWorld(name.value.trim() || "New World", seed.value, mode, cheats);
@@ -283,7 +286,9 @@ export class Menus {
         modeHint,
         h("div", { style: `height:${px(4)}` }),
         cheatsBtn,
-        h("div.bv-hint.bv-text", {}, "Commands like /gamemode, /time and /give (open the chat with T or /)"),
+        h("div.bv-hint.bv-text", {}, this.el.closest(".bv-touch-mode")
+          ? "Tap chat for commands like /gamemode, /time and /give"
+          : "Commands like /gamemode, /time and /give (open the chat with T or /)"),
       ),
       h("div.bv-footer", {},
         h("div.bv-row", {},
@@ -293,7 +298,7 @@ export class Menus {
       ),
     );
     this.mount("create", screen);
-    name.select();
+    if (!this.el.closest(".bv-touch-mode")) name.select();
   }
 
   /* ---------------------------------------------------------------- options */
@@ -301,7 +306,7 @@ export class Menus {
   showOptions(back: () => void, inGame = false) {
     const s = this.host.settings;
     const apply = () => this.host.applySettings();
-    const toggle = (label: string, key: "showFps" | "viewBobbing" | "clouds" | "mobs") => {
+    const toggle = (label: string, key: "showFps" | "viewBobbing" | "clouds" | "mobs" | "trailMap") => {
       const b = button("", () => {
         s[key] = !s[key];
         render();
@@ -317,6 +322,8 @@ export class Menus {
       slider(10, 200, 1, s.sensitivity, (v) => `Sensitivity: ${v}%`, (v) => { s.sensitivity = v; apply(); }),
       slider(0, 100, 1, s.masterVolume, (v) => `Master Volume: ${v === 0 ? "OFF" : v + "%"}`, (v) => { s.masterVolume = v; apply(); }),
       slider(0, 100, 1, s.musicVolume, (v) => `Music: ${v === 0 ? "OFF" : v + "%"}`, (v) => { s.musicVolume = v; apply(); }),
+      slider(0, 100, 1, s.ambienceVolume, (v) => `Ambience: ${v === 0 ? "OFF" : v + "%"}`, (v) => { s.ambienceVolume = v; apply(); }),
+      toggle("Trail Map", "trailMap"),
       toggle("Show FPS", "showFps"),
       toggle("View Bobbing", "viewBobbing"),
       toggle("Clouds", "clouds"),
@@ -343,8 +350,28 @@ export class Menus {
   }
 
   showControls(back: () => void, inGame = false) {
-    const rows: [string, string][] = [
+    const rows: [string, string][] = this.el.closest(".bv-touch-mode") ? [
+      ["Move", "Drag the left stick"],
+      ["Sprint", "Push stick fully up"],
+      ["Look", "Swipe the world"],
+      ["Aim", "Use the crosshair"],
+      ["Mine / Attack", "Hold world or pickaxe"],
+      ["Place / Use", "Tap world or cube"],
+      ["Eat / Draw bow", "Hold cube"],
+      ["Jump / Swim up", "Up arrow"],
+      ["Sneak / Fly down", "Hold down arrow"],
+      ["Fly (Creative)", "Double-tap up"],
+      ["Hotbar", "Tap a slot"],
+      ["Inventory", "Tap backpack"],
+      ["Move a stack", "Tap source then target"],
+      ["Split / Place one", "Long press a slot"],
+      ["Creative items", "Swipe rows up or down"],
+      ["Trail map", "Tap folded map"],
+      ["Chat / Commands", "Tap speech bubble"],
+      ["Pause", "Tap pause at top"],
+    ] : [
       ["Move", "W A S D"],
+      ["Look", "Mouse or I J K L at start"],
       ["Jump / Swim up", "Space"],
       ["Sneak / Fly down", "Shift"],
       ["Sprint", IS_MAC ? "Option or double-tap W" : "Alt or double-tap W"],
@@ -356,10 +383,13 @@ export class Menus {
       ["Drop item", "Q"],
       ["Hotbar", "1-9, mouse wheel"],
       ["Chat / Commands", "T or /"],
+      ["Trail map", "M"],
+      ["Set / Clear camp", "B / Shift+B"],
       ["Hide HUD / Debug", "F1 / F3"],
       ["Pause", "Esc"],
+      ["Fullscreen", "F"],
     ];
-    const table = h("div", { style: `display:grid;grid-template-columns:${px(120)} ${px(150)};gap:${px(5)} ${px(10)}` });
+    const table = h("div.bv-control-table");
     for (const [a, b] of rows) {
       table.append(h("div.bv-text", { style: "color:#c9c5bd;text-align:right" }, a), h("div.bv-text", {}, b));
     }
@@ -386,6 +416,7 @@ export class Menus {
           this.showPause();
         })]),
         button("Options...", () => this.showOptions(() => this.showPause(), true)),
+        document.fullscreenEnabled || this.host.embedded ? button("Fullscreen", () => this.host.toggleFullscreen()) : null,
         ...this.multiplayerButtons(),
       ),
     );

@@ -38,3 +38,23 @@
   color: #fff;
   font: 12px Tahoma, "MS Sans Serif", sans-serif;
 }
+
+/* Keep fullscreen available inside XP when native iframe fullscreen is unavailable. */
+.desktop .window.blockvale-window.is-fullscreen {
+  position: fixed;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  padding: 0;
+  border-radius: 0;
+  z-index: 2147483647 !important;
+}
+
+.blockvale-window.is-fullscreen .window-header,
+.blockvale-window.is-fullscreen .window-resize-handles {
+  display: none;
+}
+
+.blockvale-window.is-fullscreen .blockvale-body {
+  border: none;
+}
