@@ -1,16 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { centerWindow } from "../utils/centerWindow";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import notepadIcon from "../../../assets/icons/apps/recentlyused/notepad.webp";
 import minimizeIcon from "../../../assets/icons/ui/window-controls/Minimize.webp";
 import maximizeIcon from "../../../assets/icons/ui/window-controls/Maximize.webp";
 import closeIcon from "../../../assets/icons/ui/window-controls/Exit.webp";
 import ResizeHandles from "../ResizeHandles";
 import useWindowResize from "../hooks/useWindowResize";
-import { getDesktopPoint } from "../utils/desktopTransform";
+import useWindowDrag from "../hooks/useWindowDrag";
 import "../../../styles/desktop/window.css";
 import "../../../styles/desktop/apps/notepad.css";
 
 const DEFAULT_SIZE = { width: 620, height: 460 };
-const DEFAULT_POSITION = { x: 110, y: 90 };
 const STORAGE_KEY = "xp_notepad_files_v1";
 const DEFAULT_FILE_NAME = "Untitled";
 const DEFAULT_FONT_FAMILY = '"Lucida Console", "Courier New", monospace';
@@ -56,9 +56,8 @@ const NotepadWindow = ({
   launchRequest,
   onOpenCommands,
 }) => {
-  const [isDragging, setIsDragging] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
-  const [position, setPosition] = useState(DEFAULT_POSITION);
+  const [position, setPosition] = useState(() => centerWindow(DEFAULT_SIZE));
   const [size, setSize] = useState(DEFAULT_SIZE);
   const [text, setText] = useState("");
   const [savedText, setSavedText] = useState("");
@@ -71,9 +70,8 @@ const NotepadWindow = ({
   const [fontSize, setFontSize] = useState(DEFAULT_FONT_SIZE);
   const windowRef = useRef(null);
   const textareaRef = useRef(null);
-  const originalPosition = useRef(DEFAULT_POSITION);
+  const originalPosition = useRef(position);
   const originalSize = useRef(DEFAULT_SIZE);
-  const dragOffset = useRef({ x: 0, y: 0 });
   const appliedLaunchIdRef = useRef(0);
   const { startResize } = useWindowResize({
     position,
@@ -103,7 +101,7 @@ const NotepadWindow = ({
     setCursorIndex(current.selectionStart ?? 0);
   };
 
-  const applyDocument = (documentPayload, forceDiscard = false) => {
+  const applyDocument = useCallback((documentPayload, forceDiscard = false) => {
     if (isDirty && !forceDiscard) {
       const proceed = window.confirm(
         "This text has changed.\n\nDo you want to discard your changes and continue?"
@@ -122,7 +120,7 @@ const NotepadWindow = ({
       textareaRef.current.setSelectionRange(0, 0);
     });
     return true;
-  };
+  }, [isDirty]);
 
   const handleSaveAs = () => {
     const currentSuggestion =
@@ -222,29 +220,7 @@ const NotepadWindow = ({
     onClose(windowId);
   };
 
-  const handleMouseDown = (event) => {
-    if (isMaximized || event.button !== 0) return;
-    setIsDragging(true);
-    const point = getDesktopPoint(event);
-    dragOffset.current = {
-      x: point.x - position.x,
-      y: point.y - position.y,
-    };
-    onMouseDown(windowId);
-  };
-
-  const handleMouseUp = () => {
-    setIsDragging(false);
-  };
-
-  const handleMouseMove = (event) => {
-    if (!isDragging) return;
-    const point = getDesktopPoint(event);
-    setPosition({
-      x: point.x - dragOffset.current.x,
-      y: point.y - dragOffset.current.y,
-    });
-  };
+  const handleMouseDown = useWindowDrag(position, setPosition, isMaximized);
 
   const toggleMaximize = () => {
     setIsMaximized((prev) => {
@@ -261,16 +237,6 @@ const NotepadWindow = ({
     });
     onMaximize?.(windowId);
   };
-
-  useEffect(() => {
-    if (!isDragging) return;
-    document.addEventListener("mousemove", handleMouseMove);
-    document.addEventListener("mouseup", handleMouseUp);
-    return () => {
-      document.removeEventListener("mousemove", handleMouseMove);
-      document.removeEventListener("mouseup", handleMouseUp);
-    };
-  }, [isDragging]);
 
   useEffect(() => {
     const handleOutside = (event) => {
@@ -301,7 +267,7 @@ const NotepadWindow = ({
       }
     }, 0);
     return () => window.clearTimeout(timeoutId);
-  }, [launchRequest]);
+  }, [launchRequest, applyDocument]);
 
   const handleEditorKeyDown = (event) => {
     const key = event.key.toLowerCase();

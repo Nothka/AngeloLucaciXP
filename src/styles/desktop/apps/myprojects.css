@@ -1,26 +1,3 @@
-/* My Projects window styles */
-.myprojects-window .address-bar {
-  position: relative;
-  overflow: hidden;
-}
-
-.myprojects-window .address-bar > :not(.loading-bar) {
-  position: relative;
-  z-index: 1;
-}
-
-.myprojects-window .loading-bar {
-  position: absolute;
-  inset: 0;
-  background: #a2c2f4;
-  opacity: 0.6;
-  transform-origin: left;
-  transform: scaleX(0);
-  animation: myprojectsAddressLoad 4s linear forwards;
-  pointer-events: none;
-  z-index: 0;
-}
-
 .projects-content {
   background: #0d1117;
   color: #f2f2f2;
@@ -30,10 +7,6 @@
   position: relative;
 }
 
-.projects-loading {
-  flex: 1;
-  background: #0d1117;
-}
 
 .myprojects-window .window-menu-bar {
   position: relative;
@@ -446,23 +419,6 @@
 
 /* .project-tile and its overlay are defined in the Instagram block below. */
 
-@keyframes myprojectsAddressLoad {
-  0% {
-    transform: scaleX(0);
-  }
-  12.00% {
-    transform: scaleX(0.301);
-  }
-  57.5% {
-    transform: scaleX(0.344);
-  }
-   69.5% {
-    transform: scaleX(1.0);
-  }
-  100% {
-    transform: scaleX(1);
-  }
-}
 
 @media (max-width: 768px) {
   .myprojects-window .window-content {

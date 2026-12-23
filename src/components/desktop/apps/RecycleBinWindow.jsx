@@ -1,3 +1,4 @@
+import { centerWindow } from "../utils/centerWindow";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import recycleBinEmptyIcon from "../../../assets/icons/apps/recycle-bin/recycle-bin-empty.webp";
 import recycleBinFullIcon from "../../../assets/icons/apps/recycle-bin/recycle-bin-full.webp";
@@ -21,7 +22,6 @@ import "../../../styles/desktop/window.css";
 import "../../../styles/desktop/apps/recycle-bin.css";
 
 const DEFAULT_SIZE = { width: 760, height: 500 };
-const DEFAULT_POSITION = { x: 120, y: 70 };
 const SIZE_PRESETS_KB = [4, 12, 24, 48, 128, 208, 276];
 
 const formatDeletedTime = (value) => {
@@ -67,7 +67,7 @@ const RecycleBinWindow = ({
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
-  const [position, setPosition] = useState(DEFAULT_POSITION);
+  const [position, setPosition] = useState(() => centerWindow(DEFAULT_SIZE));
   const [size, setSize] = useState(DEFAULT_SIZE);
   const [menuOpen, setMenuOpen] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
@@ -78,7 +78,7 @@ const RecycleBinWindow = ({
   });
   const windowRef = useRef(null);
   const dragOffset = useRef({ x: 0, y: 0 });
-  const originalPosition = useRef(DEFAULT_POSITION);
+  const originalPosition = useRef(position);
   const originalSize = useRef(DEFAULT_SIZE);
   const { startResize } = useWindowResize({
     position,

@@ -52,7 +52,7 @@ const Taskbar = ({
     const clickedWindow = windows.find((w) => w.id === windowId);
     if (!clickedWindow) return;
 
-    const maxZIndex = Math.max(0, ...windows.map((w) => w.zIndex));
+    const maxZIndex = Math.max(0, ...windows.filter(w => !w.minimized).map(w => w.zIndex));
     const isTopmost = clickedWindow.zIndex === maxZIndex;
 
     if (isTopmost && !clickedWindow.minimized) {
@@ -62,7 +62,7 @@ const Taskbar = ({
     }
   };
 
-  const maxZIndex = Math.max(0, ...windows.map((w) => w.zIndex));
+  const maxZIndex = Math.max(0, ...windows.filter(w => !w.minimized).map(w => w.zIndex));
   const activeExtraAppWindowIds = new Set(
     extraApps
       .filter((app) => app.isActive && app.ownerWindowId)

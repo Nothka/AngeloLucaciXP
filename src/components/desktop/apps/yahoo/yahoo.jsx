@@ -3,6 +3,8 @@ import yahooIcon from "../../../../assets/yahoo/header/yahoomessenger-cropped.we
 import typingIcon from "../../../../assets/yahoo/yahoo-window/typing.webp";
 import yahooLoginImage from "../../../../assets/yahoo/yahoo-login.gif";
 import yahooLoginVideo from "../../../../assets/yahoo/yahoo-login.webm";
+// The video's own first frame: the gif is cropped differently, so as a poster the logo jumped when playback began.
+import yahooLoginPoster from "../../../../assets/yahoo/yahoo-login-poster.webp";
 import yahooAfterLoginImage from "../../../../assets/yahoo/yahoo-afterlogin.gif";
 import messageSound from "../../../../assets/yahoo/audibles/message.mp3";
 import buzzSound from "../../../../assets/yahoo/audibles/buzz.mp3";
@@ -1422,7 +1424,7 @@ const YahooWindow = ({
                     playsInline
                     preload="auto"
                     autoPlay
-                    poster={yahooLoginImage}
+                    poster={yahooLoginPoster}
                     src={yahooLoginVideo}
                     onError={() => setUseLoginVideo(false)}
                   />

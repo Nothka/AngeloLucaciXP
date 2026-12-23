@@ -23,7 +23,7 @@
   opacity: 0.6;
   transform-origin: left;
   transform: scaleX(0);
-  animation: aboutAddressLoad 4s linear forwards;
+  animation: aboutAddressLoad 230ms linear forwards;
   pointer-events: none;
   z-index: 0;
 }

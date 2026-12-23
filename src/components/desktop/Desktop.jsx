@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import wallpaper from "../../assets/images/backgrounds/xp-wallpaper.webp"; 
+import { readSettings, utilities, wallpapers } from "./utilities";
+import WindowFrame from "./Window";
+import Utilities from "./apps/Utilities";
+import ScreenOverlay from "./ScreenOverlay";
 import startupSound from "../../assets/audio/xp-startup.wav";
 import balloonSound from "../../assets/audio/balloon.mp3";
 import Taskbar from "../desktop/taskbar/Taskbar";
@@ -13,7 +16,7 @@ import MyResumeWindow from "./apps/MyResumeWindow";
 import ContactMeWindow from "./apps/contactme";
 import AboutMeWindow from "./apps/aboutme";
 import YahooWindow from "./apps/yahoo/yahoo";
-import myProjectsIcon from "../../assets/icons/apps/myprojects.webp";
+import myProjectsIcon from "../../assets/icons/apps/recycle-bin/my-documents.webp";
 import resumeIcon from "../../assets/icons/apps/Pdf.webp";
 import aboutMeIcon from "../../assets/icons/apps/about.webp";
 import contactIcon from "../../assets/icons/apps/contact.webp";
@@ -51,9 +54,7 @@ const formatTimeWithPeriod = (date) =>
     .replace(/\u202f/g, " "); 
 
 let windowIdCounter = 0;
-const MIN_DESKTOP_WIDTH = 1280;
-const MIN_DESKTOP_HEIGHT = 720;
-const TASKBAR_HEIGHT = 30;
+const taskbarHeight = () => window.matchMedia("(max-width: 768px), (pointer: coarse) and (max-height: 500px)").matches ? 38 : 30;
 const RUN_COMMANDS_TEXT = [
   "Windows XP Run Commands (Portfolio Edition)",
   "",
@@ -76,6 +77,11 @@ const RUN_COMMANDS_TEXT = [
   "readme / read me                          Open desktop ReadMe file",
   "",
   "System",
+  "computer / system                         My Computer or System Properties",
+  "display                                   Customize your desktop",
+  "taskmgr                                   Manage open applications",
+  "assistant                                 Get help navigating",
+  "wmplayer                                  Play local audio",
   "shutdown / restart                        Trigger Shut Down flow",
   "logoff / log off                          Return to login screen",
   "",
@@ -99,10 +105,13 @@ const DESKTOP_README_TEXT = [
   "- WordPad supports rich text formatting controls.",
   "- Feedback saves ratings and comments in Firebase Firestore.",
   "- Drag desktop icons onto Recycle Bin to move them there.",
-  "- Double-click desktop icons to open apps quickly.",
+  "- Double-click an icon, tap it on a touchscreen or press Enter.",
+  "- Open Display Properties in Start to change the theme and screen saver.",
+  "- Find Task Manager and Desktop Assistant under All Programs.",
   "- Blockvale is a voxel sandbox game: build, mine and craft.",
 ].join("\n");
 const RUN_APP_ALIASES = {
+  ...utilities,
   about: { title: "About Me", icon: aboutMeIcon },
   "about me": { title: "About Me", icon: aboutMeIcon },
   aboutme: { title: "About Me", icon: aboutMeIcon },
@@ -163,12 +172,13 @@ const DESKTOP_ICON_ORDER = [
   "feedback",
   "blockvale",
   "readme",
+  "computer",
   "recycle-bin",
 ];
-const DESKTOP_ICON_START_X = 24;
-const DESKTOP_ICON_START_Y = 24;
-const DESKTOP_ICON_VERTICAL_SPACING = 92;
-const DESKTOP_ICON_HORIZONTAL_SPACING = 110;
+const DESKTOP_ICON_START_X = 10;
+const DESKTOP_ICON_START_Y = 12;
+const DESKTOP_ICON_VERTICAL_SPACING = 82;
+const DESKTOP_ICON_HORIZONTAL_SPACING = 96;
 // Rough "file type" ranking so Arrange Icons By > Type groups the way XP does:
 // folders/system objects first, then programs, then plain documents.
 const DESKTOP_ICON_TYPE_RANK = {
@@ -185,6 +195,7 @@ const createInitialDesktopItems = () =>
     { id: "yahoo", label: "Yahoo Messenger", icon: yahooIcon, appTitle: "Yahoo Messenger", appIcon: yahooIcon },
     { id: "feedback", label: "Feedback", icon: feedbackIcon, appTitle: "Feedback", appIcon: feedbackIcon },
     { id: "blockvale", label: "Blockvale", icon: blockvaleIcon, appTitle: "Blockvale", appIcon: blockvaleIcon },
+    { id: "computer", label: "My Computer", icon: utilities.computer.icon },
     { id: "readme", label: "ReadMe", icon: notepadIcon, action: "open-readme" },
     {
       id: "recycle-bin",
@@ -200,7 +211,7 @@ const createInitialDesktopItems = () =>
     const usableHeight =
       typeof window === "undefined"
         ? all.length * DESKTOP_ICON_VERTICAL_SPACING
-        : window.innerHeight - TASKBAR_HEIGHT - DESKTOP_ICON_START_Y;
+        : window.innerHeight - taskbarHeight() - DESKTOP_ICON_START_Y;
     const perColumn = Math.max(1, Math.floor(usableHeight / DESKTOP_ICON_VERTICAL_SPACING));
     return {
       ...item,
@@ -215,6 +226,12 @@ const sortDesktopItems = (items) =>
   [...items].sort((a, b) => DESKTOP_ICON_ORDER.indexOf(a.id) - DESKTOP_ICON_ORDER.indexOf(b.id));
 
 const Desktop = ({ onLogOff, onShutdown }) => {
+  const [settings, setSettings] = useState(readSettings);
+  const [overlay, setOverlay] = useState(null);
+  const applySettings = (value) => {
+    setSettings(value);
+    try { localStorage.setItem("xp-display", JSON.stringify(value)); } catch { /* Session only */ }
+  };
   const [time, setTime] = useState("");
   const [showWelcome, setShowWelcome] = useState(false);
   const [shouldPlayBalloon, setShouldPlayBalloon] = useState(false);
@@ -241,13 +258,13 @@ const Desktop = ({ onLogOff, onShutdown }) => {
   const [isAutoArrange, setIsAutoArrange] = useState(false);
   const [isAlignToGrid, setIsAlignToGrid] = useState(true);
   const desktopRef = useRef(null);
-  const [desktopMetrics, setDesktopMetrics] = useState({
+  const [desktopMetrics, setDesktopMetrics] = useState(() => ({
     scale: 1,
-    width: MIN_DESKTOP_WIDTH,
-    height: MIN_DESKTOP_HEIGHT,
+    width: window.innerWidth,
+    height: window.innerHeight,
     offsetX: 0,
     offsetY: 0,
-  });
+  }));
 
   useEffect(() => {
     const updateMetrics = () => {
@@ -352,12 +369,26 @@ const Desktop = ({ onLogOff, onShutdown }) => {
   };
 
   const openApp = (label, icon) => {
+    setShowWelcome(false);
     const existingWindow = windows.find((win) => win.title === label);
     if (existingWindow) {
       bringToFront(existingWindow.id);
     } else {
       openWindow(label, icon);
     }
+  };
+
+  const launch = (key) => {
+    if (key === "help") return openCommandsInNotepad();
+    const app = RUN_APP_ALIASES[key];
+    openApp(app.title, app.icon);
+  };
+
+  // Use each app's own close request so editors can prompt and the game can save.
+  const endTask = (task) => {
+    const button = desktopRef.current.querySelector(`[data-task="${task.id}"] .window-btn.close`);
+    if (!button) return closeWindow(task.id);
+    button.click();
   };
 
   const handleConversationTaskbarClick = (conversationId) => {
@@ -430,7 +461,7 @@ const Desktop = ({ onLogOff, onShutdown }) => {
     (items) => {
       const usableHeight = Math.max(
         DESKTOP_ICON_VERTICAL_SPACING,
-        desktopMetrics.height - TASKBAR_HEIGHT - DESKTOP_ICON_START_Y
+        desktopMetrics.height - taskbarHeight() - DESKTOP_ICON_START_Y
       );
       const perColumn = Math.max(1, Math.floor(usableHeight / DESKTOP_ICON_VERTICAL_SPACING));
       return items.map((item, index) => ({
@@ -457,6 +488,14 @@ const Desktop = ({ onLogOff, onShutdown }) => {
     }),
     []
   );
+
+  useEffect(() => {
+    setDesktopItems(items => {
+      const clipped = items.some(({ position }) => position.y + 80 > desktopMetrics.height - taskbarHeight() ||
+        position.x + 94 > desktopMetrics.width);
+      return clipped || isAutoArrange ? layoutIconsInColumns(items) : items;
+    });
+  }, [desktopMetrics, layoutIconsInColumns, isAutoArrange]);
 
   const arrangeIconsBy = (mode) => {
     setDesktopItems((previousIcons) => {
@@ -600,8 +639,6 @@ const Desktop = ({ onLogOff, onShutdown }) => {
     onShutdown?.();
   }, [onShutdown]);
 
-  // Right-clicking bare desktop: Explorer's own menu, minus the items that have
-  // no meaning here (clipboard, Display Properties) which stay greyed out.
   const openDesktopContextMenu = (event) => {
     if (event.target?.closest?.(".window")) return;
     if (event.target?.closest?.(".taskbar")) return;
@@ -653,7 +690,7 @@ const Desktop = ({ onLogOff, onShutdown }) => {
           ],
         },
         { id: "sep-3", separator: true },
-        { id: "properties", label: "Properties", disabled: true },
+        { id: "properties", label: "Properties", onSelect: () => launch("display") },
       ],
     });
   };
@@ -722,6 +759,10 @@ const Desktop = ({ onLogOff, onShutdown }) => {
     }
 
     const normalized = typedValue.toLowerCase().replace(/\s+/g, " ");
+    if (normalized === "bsod") {
+      setOverlay("bluescreen");
+      return { success: true };
+    }
     const normalizedNoExe = normalized.replace(/\.exe$/, "");
     const firstToken = normalizedNoExe.split(" ")[0].replace(/\.exe$/, "");
     const candidates = [normalized, normalizedNoExe, firstToken];
@@ -789,11 +830,18 @@ const Desktop = ({ onLogOff, onShutdown }) => {
 
   useEffect(() => {
     const timer = setTimeout(() => {
+      if (desktopRef.current?.querySelector(".window, .start-menu, .xp-context-menu")) return;
       setShowWelcome(true);
       setShouldPlayBalloon(true);
-    }, 5500);
+    }, 1800);
     return () => clearTimeout(timer);
   }, []);
+
+  useEffect(() => {
+    if (!showWelcome) return;
+    const timeout = setTimeout(() => setShowWelcome(false), 7000);
+    return () => clearTimeout(timeout);
+  }, [showWelcome]);
 
   useEffect(() => {
     const audio = new Audio(balloonSound);
@@ -852,7 +900,7 @@ const Desktop = ({ onLogOff, onShutdown }) => {
       document.removeEventListener("mousemove", handleMouseMove);
       document.removeEventListener("mouseup", handleMouseUp);
     };
-  }, [isSelecting]);
+  }, [isSelecting, desktopMetrics.height, desktopMetrics.width]);
 
   useEffect(() => {
     const recycleIcon = recycleBinItems.length ? recycleBinFullIcon : recycleBinEmptyIcon;
@@ -864,6 +912,8 @@ const Desktop = ({ onLogOff, onShutdown }) => {
   }, [recycleBinItems.length]);
 
   const handleDesktopMouseDown = (event) => {
+    if (event.target.closest(".taskbar-start, .icon, .window")) setShowWelcome(false);
+    if (event.target.closest(".welcome-toast, .xp-context-menu")) return;
     if (event.button !== 0) return;
     if (isRunDialogOpen) return;
     if (event.target?.closest?.(".window")) return;
@@ -914,12 +964,14 @@ const Desktop = ({ onLogOff, onShutdown }) => {
   return (
     <div
       className="desktop-viewport"
-      style={{ backgroundImage: `url(${wallpaper})` }}
+      data-theme={settings.theme}
+      data-crt={settings.crt}
+      style={{ backgroundImage: wallpapers[settings.wallpaper] }}
     >
       <div
         className={`desktop-body ${isTurnOffDialogOpen ? "is-turning-off" : ""}`}
         style={{
-          backgroundImage: `url(${wallpaper})`,
+          backgroundImage: wallpapers[settings.wallpaper],
           width: desktopMetrics.width,
           height: desktopMetrics.height,
           transform: "none",
@@ -955,11 +1007,22 @@ const Desktop = ({ onLogOff, onShutdown }) => {
           const isYahoo = window.title === "Yahoo Messenger" || window.title === "Yahoo";
           // The game keeps running (paused) while minimised instead of unmounting.
           const isBlockvale = window.title === "Blockvale";
-          if (window.minimized && !isYahoo && !isBlockvale) {
-            return null;
-          }
-          return window.title === "My Projects" ? (
+          const utility = Object.values(utilities).some(app => app.title === window.title);
+          const content = utility ? (
+            <WindowFrame app={window} active={window.id === activeWindowId}
+              focus={() => bringToFront(window.id)} minimize={() => minimizeWindow(window.id)}
+              close={() => closeWindow(window.id)}>
+              <Utilities title={window.title} settings={settings} apply={applySettings}
+                preview={() => setOverlay("saver")} close={() => closeWindow(window.id)}
+                launch={launch} windows={windows} switchTo={bringToFront} end={endTask} />
+            </WindowFrame>
+          ) : window.title === "My Projects" ? (
             <MyProjectWindow
+              launch={launch}
+              showDesktop={() => {
+                setWindows(items => items.map(item => ({ ...item, minimized: true })));
+                setActiveWindowId(null);
+              }}
               key={window.id}
               windowId={window.id}
               title={window.title}
@@ -1099,7 +1162,7 @@ const Desktop = ({ onLogOff, onShutdown }) => {
               onMinimize={minimizeWindow}
               onMaximize={maximizeWindow}
               onMouseDown={bringToFront}
-              onOpenContact={() => openApp("Contact Me", window.icon)}
+              onOpenContact={() => openApp("Contact Me", contactIcon)}
             />
           ) : window.title === "About Me" ? (
             <AboutMeWindow
@@ -1112,9 +1175,9 @@ const Desktop = ({ onLogOff, onShutdown }) => {
               onMinimize={minimizeWindow}
               onMaximize={maximizeWindow}
               onMouseDown={bringToFront}
-              onOpenLinkedIn={() => openApp("LinkedIn", window.icon)}
-              onOpenGithub={() => openApp("Github", window.icon)}
-              onOpenInstagram={() => openApp("Instagram", window.icon)}
+              onOpenLinkedIn={() => openApp("LinkedIn", linkedinIcon)}
+              onOpenGithub={() => openApp("Github", githubIcon)}
+              onOpenInstagram={() => openApp("Instagram", instagramIcon)}
               onOpenResume={() => openApp("My Resume", resumeIcon)}
               onOpenProjects={() => openApp("My Projects", myProjectsIcon)}
             />
@@ -1129,7 +1192,7 @@ const Desktop = ({ onLogOff, onShutdown }) => {
               onMinimize={minimizeWindow}
               onMaximize={maximizeWindow}
               onMouseDown={bringToFront}
-              onOpenLinkedIn={() => openApp("LinkedIn", window.icon)}
+              onOpenLinkedIn={() => openApp("LinkedIn", linkedinIcon)}
             />
           ) : (
             <div
@@ -1149,6 +1212,12 @@ const Desktop = ({ onLogOff, onShutdown }) => {
               <h3>{window.title}</h3>
               {window.content}
               <button onClick={() => closeWindow(window.id)}>Close</button>
+            </div>
+          );
+          return (
+            <div key={window.id} data-task={window.id}
+              style={{ display: window.minimized && !isYahoo && !isBlockvale ? "none" : "contents" }}>
+              {content}
             </div>
           );
         })}
@@ -1197,6 +1266,8 @@ const Desktop = ({ onLogOff, onShutdown }) => {
         desaturate this dialog and become the containing block for its fixed
         positioning.
       */}
+      <ScreenOverlay mode={overlay} setMode={setOverlay}
+        minutes={windows.some(w => w.title === "Blockvale" && !w.minimized) ? 0 : settings.idle} />
       {isTurnOffDialogOpen ? (
         <ShutdownModal
           productName="AngeloLucaci XP"

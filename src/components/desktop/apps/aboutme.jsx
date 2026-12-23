@@ -1,8 +1,9 @@
+import { centerWindow } from "../utils/centerWindow";
 import React, { useEffect, useRef, useState } from "react";
 import aboutIcon from "../../../assets/icons/apps/about.webp";
 import backIcon from "../../../assets/icons/ui/window-controls/Back.webp";
 import forwardIcon from "../../../assets/icons/ui/window-controls/Forward.webp";
-import myProjectsIcon from "../../../assets/icons/apps/myprojects.webp";
+import myProjectsIcon from "../../../assets/icons/apps/recycle-bin/my-documents.webp";
 import resumeIcon from "../../../assets/icons/apps/Pdf.webp";
 import goIcon from "../../../assets/icons/apps/adressbar/Go.webp";
 import linkedinIcon from "../../../assets/icons/apps/linkedin.webp";
@@ -38,22 +39,18 @@ import maximizeIcon from "../../../assets/icons/ui/window-controls/Maximize.webp
 import closeIcon from "../../../assets/icons/ui/window-controls/Exit.webp";
 import ResizeHandles from "../ResizeHandles";
 import useWindowResize from "../hooks/useWindowResize";
-import { getDesktopPoint } from "../utils/desktopTransform";
+import useWindowDrag from "../hooks/useWindowDrag";
 import "../../../styles/desktop/window.css";
 import "../../../styles/desktop/apps/aboutme.css";
 
 const DEFAULT_SIZE = { width: 860, height: 560 };
-const DEFAULT_POSITION = { x: 90, y: 70 };
 
 const ABOUT_SKILLS = [
-  "Frontend development with Vue.js, React, JavaScript, HTML5, CSS3",
-  "Role-based dashboards, dynamic views, and responsive UI",
-  "API integration with Axios, REST APIs, and async data flows",
-  "Frontend-backend collaboration, debugging, and API validation",
-  "TailwindCSS, Three.js, and interactive web experiences",
-  "Node.js, Express.js, Strapi, Firebase, and Stripe",
-  "Agile/Scrum delivery, client communication, and testing",
-  "Automotive software foundation: validation, test automation, MATLAB/Simulink",
+  "Vue.js and React",
+  "Role-based dashboards",
+  "REST API integration",
+  "Responsive layouts",
+  "Testing and validation",
 ];
 
 const ABOUT_SOFTWARE = [
@@ -106,17 +103,16 @@ const AboutMeWindow = ({
   onOpenProjects,
   isActive = true,
 }) => {
-  const [isDragging, setIsDragging] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
-  const [position, setPosition] = useState(DEFAULT_POSITION);
+  const [position, setPosition] = useState(() => centerWindow(DEFAULT_SIZE));
   const [size, setSize] = useState(DEFAULT_SIZE);
   const [isViewMenuOpen, setIsViewMenuOpen] = useState(false);
   const [isFileMenuOpen, setIsFileMenuOpen] = useState(false);
   const [collapsedPanels, setCollapsedPanels] = useState({
     social: false,
     skills: false,
-    software: false,
-    tools: false,
+    software: true,
+    tools: true,
     frameworks: false,
   });
   const [isLoading, setIsLoading] = useState(true);
@@ -125,9 +121,6 @@ const AboutMeWindow = ({
   const fileButtonRef = useRef(null);
   const viewMenuRef = useRef(null);
   const viewButtonRef = useRef(null);
-  const dragOffset = useRef({ x: 0, y: 0 });
-  const originalPosition = useRef(DEFAULT_POSITION);
-  const originalSize = useRef(DEFAULT_SIZE);
   const { startResize } = useWindowResize({
     position,
     size,
@@ -140,47 +133,13 @@ const AboutMeWindow = ({
   });
 
   useEffect(() => {
-    if (isMaximized) {
-      originalPosition.current = position;
-      originalSize.current = size;
-      setPosition({ x: 0, y: 0 });
-      setSize({ width: window.innerWidth, height: window.innerHeight - 30 });
-    } else {
-      setPosition(originalPosition.current);
-      setSize(originalSize.current);
-    }
-  }, [isMaximized]);
-
-  useEffect(() => {
     const timer = setTimeout(() => {
       setIsLoading(false);
-    }, 3300);
+    }, 230);
     return () => clearTimeout(timer);
   }, []);
 
-  const handleMouseDown = (event) => {
-    if (isMaximized || event.button !== 0) return;
-    setIsDragging(true);
-    const point = getDesktopPoint(event);
-    dragOffset.current = {
-      x: point.x - position.x,
-      y: point.y - position.y,
-    };
-    onMouseDown(windowId);
-  };
-
-  const handleMouseUp = () => {
-    setIsDragging(false);
-  };
-
-  const handleMouseMove = (event) => {
-    if (!isDragging) return;
-    const point = getDesktopPoint(event);
-    setPosition({
-      x: point.x - dragOffset.current.x,
-      y: point.y - dragOffset.current.y,
-    });
-  };
+  const handleMouseDown = useWindowDrag(position, setPosition, isMaximized);
 
   const toggleMaximize = () => {
     setIsMaximized(!isMaximized);
@@ -235,18 +194,6 @@ const AboutMeWindow = ({
     setIsFileMenuOpen(false);
     onClose?.(windowId);
   };
-
-  useEffect(() => {
-    if (isDragging) {
-      document.addEventListener("mousemove", handleMouseMove);
-      document.addEventListener("mouseup", handleMouseUp);
-    }
-
-    return () => {
-      document.removeEventListener("mousemove", handleMouseMove);
-      document.removeEventListener("mouseup", handleMouseUp);
-    };
-  }, [isDragging]);
 
   return (
     <div
@@ -520,54 +467,29 @@ const AboutMeWindow = ({
           <section className="about-content">
             <h1>Angelo Lucaci</h1>
             <div className="about-meta">
-              <div><span>Role:</span> Senior Frontend Developer</div>
-              <div><span>Location:</span> Arad, Romania</div>
-              <div><span>Current:</span> Aumovio, Timisoara</div>
-              <div><span>Focus:</span> Vue.js, React, API integration, responsive UI</div>
-              <div><span>Languages:</span> English (C2), Romanian (native)</div>
+              <div><strong>Senior Frontend Developer</strong></div>
+              <div>Arad, Romania</div>
+              <div>English (C2) and Romanian (native)</div>
             </div>
             <p>
-              I am a frontend-focused software engineer building user-facing web applications with
-              Vue.js, React, JavaScript, HTML/CSS, TailwindCSS, and REST API integrations. My current
-              work centers on large-scale enterprise platform features, including role-based dashboards,
-              dynamic views, async data flows, and interfaces shaped around clear user needs.
-            </p>
-            <p>
-              At Aumovio, I collaborate closely with backend developers to align API contracts, validate
-              responses, troubleshoot integration issues, and deliver maintainable frontend features.
-              My previous Continental Automotive experience adds a strong engineering foundation in
-              debugging, validation, Agile delivery, and structured software quality.
+              At Aumovio in Timișoara, I build Vue dashboards that adapt to each
+              user’s role. I work with backend developers to design and test the APIs behind them.
             </p>
             <div className="about-section">
-              <h2>Current frontend work</h2>
-              <ul>
-                <li>Developing Vue.js features with Pinia and Vue Router for role-based dashboards and business workflows.</li>
-                <li>Integrating frontend components with backend services through Axios and REST APIs.</li>
-                <li>Translating customer and system requirements into usable, maintainable interfaces.</li>
-              </ul>
+              <h2>Outside work</h2>
+              <p>
+                I’ve built and deployed more than five websites for small businesses
+                and individuals. My personal projects include this React desktop and
+                Blockvale, a 3D sandbox game.
+              </p>
+              <button className="xp-action" onClick={onOpenProjects}>Explore my projects</button>
             </div>
             <div className="about-section">
-              <h2>Selected web projects</h2>
-              <ul>
-                <li>Designed, built, and deployed 5+ responsive websites for small businesses, personal brands, and freelance clients.</li>
-                <li>Built React and TailwindCSS interfaces with supporting Node.js, Express.js, Strapi, Firebase, and Stripe functionality.</li>
-                <li>Created interactive visual elements with Three.js and built AngeloLucaciXP as a custom React portfolio experience.</li>
-              </ul>
-            </div>
-            <div className="about-section about-highlight">
               <h2>Engineering background</h2>
               <p>
-                From 2021 to 2025 at Continental Automotive Romania, I worked on software changes,
-                testing, bug fixing, validation, stakeholder communication, and Agile delivery across
-                structured engineering workflows.
-              </p>
-            </div>
-            <div className="about-section">
-              <h2>Education & training</h2>
-              <p>
-                Bachelor of Science in Systems Engineering from the Polytechnic University of Timisoara
-                (2022), plus frontend and full-stack training in React.js, Node.js &amp; Express.js,
-                modern JavaScript, advanced CSS/Flexbox, Figma UI/UX design, and SQL.
+                I tested and debugged automotive software at Continental Automotive Romania
+                from 2021 to 2025. I earned my BSc in Systems Engineering at the
+                Polytechnic University of Timișoara in 2022.
               </p>
             </div>
           </section>

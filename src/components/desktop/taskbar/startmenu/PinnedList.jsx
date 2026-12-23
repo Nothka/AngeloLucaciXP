@@ -1,5 +1,5 @@
 import React from "react";
-import myProjectsIcon from "../../../../assets/icons/apps/myprojects.webp";
+import myProjectsIcon from "../../../../assets/icons/apps/recycle-bin/my-documents.webp";
 import contactMeIcon from "../../../../assets/icons/apps/contact.webp";
 import aboutMeIcon from "../../../../assets/icons/apps/about.webp";
 import yahooIcon from "../../../../assets/icons/apps/recentlyused/yahoo.jpeg";

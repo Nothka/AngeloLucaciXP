@@ -11,15 +11,15 @@ import startIdle from "./assets/icons/ui/start.webp";
 import startHover from "./assets/icons/ui/start-hovered.webp";
 import startActive from "./assets/icons/ui/start-clicked.webp";
 import aboutIcon from "./assets/icons/apps/about.webp";
-import myProjectsIcon from "./assets/icons/apps/myprojects.webp";
+import myProjectsIcon from "./assets/icons/apps/recycle-bin/my-documents.webp";
 import contactIcon from "./assets/icons/apps/contact.webp";
 import pdfIcon from "./assets/icons/apps/Pdf.webp";
 import trayIcon from "./assets/icons/ui/976.ico";
 import securityOkIcon from "./assets/icons/ui/securityok.webp";
 import welcomeIcon from "./assets/images/welcome.webp";
 
-const ABOVE_FOLD_ASSETS = [xpLogo, loginAvatar, restartIcon];
 const DESKTOP_CORE_ASSETS = [
+  xpLogo, loginAvatar, restartIcon,
   wallpaper,
   startIdle,
   startHover,
@@ -32,18 +32,6 @@ const DESKTOP_CORE_ASSETS = [
   securityOkIcon,
   welcomeIcon,
 ];
-
-const IMAGE_GLOBS = import.meta.glob("./assets/**/*.{png,jpg,jpeg,webp,gif,ico,svg}", {
-  eager: true,
-  as: "url",
-});
-const AUDIO_GLOBS = import.meta.glob("./assets/**/*.{mp3,wav,ogg}", {
-  eager: true,
-  as: "url",
-});
-
-const ALL_IMAGE_ASSETS = Object.values(IMAGE_GLOBS);
-const ALL_AUDIO_ASSETS = Object.values(AUDIO_GLOBS);
 
 const preloadImages = (sources) =>
   Promise.all(
@@ -58,46 +46,9 @@ const preloadImages = (sources) =>
     )
   );
 
-const preloadAudio = (sources, timeoutMs = 4000) =>
-  Promise.all(
-    Array.from(new Set(sources)).map(
-      (src) =>
-        new Promise((resolve) => {
-          const audio = new Audio();
-          const finish = () => {
-            audio.removeEventListener("canplaythrough", finish);
-            audio.removeEventListener("error", finish);
-            resolve();
-          };
-          audio.preload = "auto";
-          audio.addEventListener("canplaythrough", finish, { once: true });
-          audio.addEventListener("error", finish, { once: true });
-          audio.src = src;
-          audio.load();
-          setTimeout(finish, timeoutMs);
-        })
-    )
-  );
-
 const App = () => {
   const [screen, setScreen] = useState("boot"); // "boot" | "login" | "desktop"
   const [desktopCoreReady, setDesktopCoreReady] = useState(false);
-  const [allAssetsReady, setAllAssetsReady] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    const preload = preloadImages(ABOVE_FOLD_ASSETS);
-    const fallback = new Promise((resolve) => setTimeout(resolve, 3000));
-    Promise.race([preload, fallback]).then(() => {
-      if (!cancelled) {
-        // no-op: above-the-fold assets are ready
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   useEffect(() => {
     if (desktopCoreReady) return;
     let cancelled = false;
@@ -110,22 +61,6 @@ const App = () => {
       cancelled = true;
     };
   }, [desktopCoreReady]);
-
-  useEffect(() => {
-    if (screen !== "desktop" || allAssetsReady) return;
-    let cancelled = false;
-    const preload = Promise.all([
-      preloadImages(ALL_IMAGE_ASSETS),
-      preloadAudio(ALL_AUDIO_ASSETS),
-    ]);
-    const fallback = new Promise((resolve) => setTimeout(resolve, 15000));
-    Promise.race([preload, fallback]).then(() => {
-      if (!cancelled) setAllAssetsReady(true);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [screen, allAssetsReady]);
 
   useEffect(() => {
     const handleContextMenu = (event) => {
@@ -161,8 +96,15 @@ const App = () => {
   // trecere automată boot → login
   useEffect(() => {
     if (screen === "boot") {
-      const t = setTimeout(() => setScreen("login"), 5000);
-      return () => clearTimeout(t);
+      const skip = (event) => {
+        if (event.key === "Enter") setScreen("login");
+      };
+      const timer = setTimeout(() => setScreen("login"), 1500);
+      window.addEventListener("keydown", skip);
+      return () => {
+        clearTimeout(timer);
+        window.removeEventListener("keydown", skip);
+      };
     }
   }, [screen]);
 
@@ -186,7 +128,7 @@ const App = () => {
   const handleShutdown = () => {
     setScreen("boot");
   };
-  if (screen === "boot") return <BootScreen isReady={desktopCoreReady} />;
+  if (screen === "boot") return <BootScreen onSkip={() => setScreen("login")} />;
   if (screen === "login")
     return <LoginScreen onLogin={handleLogin} onRestart={handleRestartToLogin} />;
   if (screen === "welcome")

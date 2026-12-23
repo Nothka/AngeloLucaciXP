@@ -1,3 +1,4 @@
+import { centerWindow } from "../utils/centerWindow";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import feedbackIcon from "../../../assets/icons/apps/feedback.png";
 import minimizeIcon from "../../../assets/icons/ui/window-controls/Minimize.webp";
@@ -17,7 +18,6 @@ import "../../../styles/desktop/window.css";
 import "../../../styles/desktop/apps/feedback.css";
 
 const DEFAULT_SIZE = { width: 760, height: 520 };
-const DEFAULT_POSITION = { x: 130, y: 95 };
 const DEFAULT_NAME = "Guest";
 const DEFAULT_RATING = 5;
 const RATING_OPTIONS = [5, 4, 3, 2, 1];
@@ -56,7 +56,7 @@ const FeedbackWindow = ({
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
-  const [position, setPosition] = useState(DEFAULT_POSITION);
+  const [position, setPosition] = useState(() => centerWindow(DEFAULT_SIZE));
   const [size, setSize] = useState(DEFAULT_SIZE);
   const [menuOpen, setMenuOpen] = useState(null);
   const [name, setName] = useState(DEFAULT_NAME);
@@ -72,7 +72,7 @@ const FeedbackWindow = ({
   const windowRef = useRef(null);
   const ratingDropdownRef = useRef(null);
   const commentRef = useRef(null);
-  const originalPosition = useRef(DEFAULT_POSITION);
+  const originalPosition = useRef(position);
   const originalSize = useRef(DEFAULT_SIZE);
   const dragOffset = useRef({ x: 0, y: 0 });
   const { startResize } = useWindowResize({

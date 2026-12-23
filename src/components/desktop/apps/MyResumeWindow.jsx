@@ -1,5 +1,6 @@
+import { resumeParagraphs } from "../utils/resumeText";
+import { centerWindow } from "../utils/centerWindow";
 import React, { useEffect, useRef, useState } from "react";
-import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import pdfWorker from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 import resumeIcon from "../../../assets/icons/apps/Pdf.webp";
 import zoomIcon from "../../../assets/icons/apps/Search.webp";
@@ -12,16 +13,13 @@ import closeIcon from "../../../assets/icons/ui/window-controls/Exit.webp";
 import resumePdf from "../../../assets/cv/CV_AngeloLucaci.pdf";
 import ResizeHandles from "../ResizeHandles";
 import useWindowResize from "../hooks/useWindowResize";
-import { getDesktopPoint } from "../utils/desktopTransform";
+import useWindowDrag from "../hooks/useWindowDrag";
 import "../../../styles/desktop/window.css";
 import "../../../styles/desktop/apps/resume.css";
 
 const DEFAULT_SIZE = { width: 760, height: 560 };
-const DEFAULT_POSITION = { x: 120, y: 80 };
 const ZOOM_LEVELS = [1, 1.25, 1.5, 1.75, 2];
 const VIEWER_PADDING = 24;
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
 
 const MyResumeWindow = ({
   windowId,
@@ -34,11 +32,13 @@ const MyResumeWindow = ({
   onOpenContact,
   isActive = true,
 }) => {
-  const [isDragging, setIsDragging] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
-  const [position, setPosition] = useState(DEFAULT_POSITION);
+  const [position, setPosition] = useState(() => centerWindow(DEFAULT_SIZE));
   const [size, setSize] = useState(DEFAULT_SIZE);
+  const [reading, setReading] = useState(() => window.innerWidth <= 768);
+  const [paragraphs, setParagraphs] = useState([]);
   const [zoomIndex, setZoomIndex] = useState(0);
+  const [pdfFailed, setPdfFailed] = useState(false);
   const [pdfDoc, setPdfDoc] = useState(null);
   const [pageCount, setPageCount] = useState(0);
   const [baseScale, setBaseScale] = useState(1);
@@ -55,9 +55,6 @@ const MyResumeWindow = ({
   const fileButtonRef = useRef(null);
   const viewMenuRef = useRef(null);
   const viewButtonRef = useRef(null);
-  const dragOffset = useRef({ x: 0, y: 0 });
-  const originalPosition = useRef(DEFAULT_POSITION);
-  const originalSize = useRef(DEFAULT_SIZE);
   const zoomFocusRef = useRef(null);
   const canvasRefs = useRef([]);
   const renderTasksRef = useRef([]);
@@ -72,18 +69,6 @@ const MyResumeWindow = ({
     isMaximized,
     onFocus: () => onMouseDown(windowId),
   });
-
-  useEffect(() => {
-    if (isMaximized) {
-      originalPosition.current = position;
-      originalSize.current = size;
-      setPosition({ x: 0, y: 0 });
-      setSize({ width: window.innerWidth, height: window.innerHeight - 30 });
-    } else {
-      setPosition(originalPosition.current);
-      setSize(originalSize.current);
-    }
-  }, [isMaximized]);
 
   useEffect(() => {
     if (!isFileMenuOpen && !isViewMenuOpen) return undefined;
@@ -109,29 +94,7 @@ const MyResumeWindow = ({
     };
   }, [isFileMenuOpen, isViewMenuOpen]);
 
-  const handleMouseDown = (e) => {
-    if (isMaximized || e.button !== 0) return;
-    setIsDragging(true);
-    const point = getDesktopPoint(e);
-    dragOffset.current = {
-      x: point.x - position.x,
-      y: point.y - position.y,
-    };
-    onMouseDown(windowId);
-  };
-
-  const handleMouseUp = () => {
-    setIsDragging(false);
-  };
-
-  const handleMouseMove = (e) => {
-    if (!isDragging) return;
-    const point = getDesktopPoint(e);
-    setPosition({
-      x: point.x - dragOffset.current.x,
-      y: point.y - dragOffset.current.y,
-    });
-  };
+  const handleMouseDown = useWindowDrag(position, setPosition, isMaximized);
 
   const toggleMaximize = () => {
     setIsMaximized(!isMaximized);
@@ -208,32 +171,42 @@ const MyResumeWindow = ({
   };
 
   useEffect(() => {
-    if (isDragging) {
-      document.addEventListener("mousemove", handleMouseMove);
-      document.addEventListener("mouseup", handleMouseUp);
-    }
-
-    return () => {
-      document.removeEventListener("mousemove", handleMouseMove);
-      document.removeEventListener("mouseup", handleMouseUp);
-    };
-  }, [isDragging]);
-
-  useEffect(() => {
     let cancelled = false;
-    const loadingTask = pdfjsLib.getDocument({ url: resumePdf });
-    loadingTask.promise
-      .then((doc) => {
-        if (cancelled) return;
-        setPdfDoc(doc);
-        setPageCount(doc.numPages);
-      })
-      .catch(() => {});
+    let loadingTask;
+    async function openResume() {
+      const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
+      if (cancelled) return;
+      pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
+      loadingTask = pdfjsLib.getDocument({ url: resumePdf });
+      const doc = await loadingTask.promise;
+      if (cancelled) return;
+      setPdfDoc(doc);
+      setPageCount(doc.numPages);
+    }
+    openResume().catch(() => { if (!cancelled) setPdfFailed(true); });
     return () => {
       cancelled = true;
-      loadingTask.destroy();
+      loadingTask?.destroy();
     };
   }, []);
+
+  useEffect(() => {
+    if (!pdfDoc || !reading || paragraphs.length) return;
+    let cancelled = false;
+    async function readPages() {
+      const result = [];
+      for (let i = 1; i <= pdfDoc.numPages; i++) {
+        const page = await pdfDoc.getPage(i);
+        const { items } = await page.getTextContent();
+        if (cancelled) return;
+        result.push(...resumeParagraphs(items));
+      }
+      if (!cancelled && result.length) setParagraphs(result);
+      else if (!cancelled) setReading(false);
+    }
+    readPages().catch(() => { if (!cancelled) setReading(false); });
+    return () => { cancelled = true; };
+  }, [pdfDoc, reading, paragraphs.length]);
 
   useEffect(() => {
     if (!pdfDoc || !viewerRef.current) return;
@@ -251,14 +224,17 @@ const MyResumeWindow = ({
       );
       setBaseScale(Math.max(0.4, fitScale));
     };
+    const observer = new ResizeObserver(updateFitScale);
+    observer.observe(viewerRef.current);
     updateFitScale();
     return () => {
+      observer.disconnect();
       cancelled = true;
     };
   }, [pdfDoc, size.width, size.height]);
 
   useEffect(() => {
-    if (!pdfDoc || didAutoSizeRef.current) return;
+    if (!pdfDoc || didAutoSizeRef.current || window.innerWidth <= 768) return;
     let cancelled = false;
     const autoSizeToFirstPage = async () => {
       const page = await pdfDoc.getPage(1);
@@ -297,7 +273,7 @@ const MyResumeWindow = ({
   }, [pdfDoc]);
 
   useEffect(() => {
-    if (!pdfDoc || !pageCount) return;
+    if (!pdfDoc || !pageCount || reading) return;
     let cancelled = false;
     renderTasksRef.current.forEach((task) => task?.cancel?.());
     renderTasksRef.current = [];
@@ -309,13 +285,15 @@ const MyResumeWindow = ({
         const canvas = canvasRefs.current[pageNumber - 1];
         if (!canvas) continue;
         const page = await pdfDoc.getPage(pageNumber);
+        if (cancelled) return;
         const viewport = page.getViewport({ scale });
         const context = canvas.getContext("2d");
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
+        const density = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.round(viewport.width * density);
+        canvas.height = Math.round(viewport.height * density);
         canvas.style.width = `${viewport.width}px`;
         canvas.style.height = `${viewport.height}px`;
-        const renderTask = page.render({ canvasContext: context, viewport });
+        const renderTask = page.render({ canvasContext: context, viewport, transform: [density, 0, 0, density, 0, 0] });
         renderTasksRef.current[pageNumber - 1] = renderTask;
         try {
           await renderTask.promise;
@@ -329,11 +307,11 @@ const MyResumeWindow = ({
         setRenderId((prev) => prev + 1);
       }
     };
-    renderAllPages();
+    renderAllPages().catch(() => { if (!cancelled) setPdfFailed(true); });
     return () => {
       cancelled = true;
     };
-  }, [pdfDoc, pageCount, baseScale, zoomIndex]);
+  }, [pdfDoc, pageCount, baseScale, zoomIndex, reading]);
 
   useEffect(() => {
     const viewer = viewerRef.current;
@@ -437,25 +415,37 @@ const MyResumeWindow = ({
       </div>
 
       <div className="resume-toolbar" ref={toolbarRef}>
-        <button type="button" className="resume-tool" onClick={handleToolbarZoom}>
+        <button type="button" className="resume-tool" onClick={() => {
+          viewerRef.current.scrollTo(0, 0);
+          setReading(!reading);
+        }}>{reading ? "Page view" : "Text view"}</button>
+        {!reading && <button type="button" className="resume-tool" onClick={handleToolbarZoom}>
           <img src={zoomIcon} alt="" />
           Zoom
-        </button>
+        </button>}
         <button type="button" className="resume-tool" onClick={handleSave}>
           <img src={saveIcon} alt="" />
           Save
         </button>
-        <button type="button" className="resume-tool is-muted">
+        <a className="resume-tool" href={resumePdf} target="_blank" rel="noopener noreferrer">
           <img src={printIcon} alt="" />
-          Print
-        </button>
+          Open PDF
+        </a>
         <button type="button" className="resume-tool" onClick={() => onOpenContact?.()}>
           <img src={contactIcon} alt="" />
           Contact Me
         </button>
       </div>
 
-      <div className="resume-viewer" ref={viewerRef} onClick={handleViewerClick}>
+      <div className={`resume-viewer ${reading ? "reading" : ""}`} ref={viewerRef}
+        onClick={reading ? undefined : handleViewerClick}>
+        {pdfFailed ? <p className="resume-reader">Preview unavailable. Use Open PDF or Save above.</p> : reading ? (
+          <article className="resume-reader">
+            {!paragraphs.length && <p>Opening résumé…</p>}
+            {paragraphs.map(({ heading, text }, i) => heading ?
+              <h2 key={i}>{text}</h2> : <p key={i}>{text}</p>)}
+          </article>
+        ) : (
         <div className="resume-pdf">
           {Array.from({ length: pageCount }).map((_, index) => (
             <canvas
@@ -466,12 +456,11 @@ const MyResumeWindow = ({
               }}
             />
           ))}
-        </div>
+        </div>)}
       </div>
 
       <div className="resume-status" ref={statusRef}>
-        Click to zoom, then drag to view other areas. Zoom:{" "}
-        {Math.round(baseScale * ZOOM_LEVELS[zoomIndex] * 100)}%
+        {reading ? "Text view" : `Tap or click to zoom · ${Math.round(baseScale * ZOOM_LEVELS[zoomIndex] * 100)}%`}
       </div>
       <ResizeHandles onResizeStart={startResize} disabled={isMaximized} />
     </div>

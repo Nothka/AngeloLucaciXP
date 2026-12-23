@@ -28,10 +28,10 @@ const BrandPanel = ({
       {showInstructions && (
         <div className="left-text">
           <span className="desktop-login-instruction">
-            {instructionDesktop} <span className="login-instruction-name">{fullName}</span> {instructionAction}
+            {instructionDesktop} <span className="login-instruction-name">{userProfile.firstName}</span> {instructionAction}
           </span>
           <span className="mobile-login-instruction">
-            {instructionMobile} <span className="login-instruction-name">{fullName}</span> {instructionAction}
+            {instructionMobile} <span className="login-instruction-name">{userProfile.firstName}</span> {instructionAction}
           </span>
         </div>
       )}
