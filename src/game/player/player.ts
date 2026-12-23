@@ -81,11 +81,13 @@ export class Player {
     this.fallStart = y;
   }
 
-  /** Mouse look. Sensitivity 1 = 0.0022 rad per mouse count. */
-  applyLook(input: Input, sensitivity: number) {
+  applyLook(input: Input, sensitivity: number, dt: number) {
     const k = 0.0022 * sensitivity;
-    this.yaw -= input.mouseDX * k;
-    this.pitch = Math.max(-Math.PI / 2 + 0.001, Math.min(Math.PI / 2 - 0.001, this.pitch - input.mouseDY * k));
+    const turn = input.keyboardLook ? dt * 2.2 * sensitivity : 0;
+    const dx = Number(input.keys.has("KeyL")) - Number(input.keys.has("KeyJ"));
+    const dy = Number(input.keys.has("KeyK")) - Number(input.keys.has("KeyI"));
+    this.yaw -= input.mouseDX * k + dx * turn;
+    this.pitch = Math.max(-Math.PI / 2 + 0.001, Math.min(Math.PI / 2 - 0.001, this.pitch - input.mouseDY * k - dy * turn));
   }
 
   update(dt: number, input: Input, controlsEnabled: boolean) {

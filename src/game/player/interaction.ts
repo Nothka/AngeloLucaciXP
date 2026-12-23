@@ -164,7 +164,7 @@ export class Interaction {
   }
 
   private tryPlace(hit: RayHit): "placed" | "blocked-by-player" | "invalid" {
-    const plan = placementFor(this.host.heldItem(), hit, this.player.yaw);
+    const plan = placementFor(this.host.heldItem(), hit, this.player.yaw, this.player.pitch);
     if (!plan) return "invalid";
     for (let i = 0; i < plan.length; i++) {
       const { x, y, z, id } = plan[i];

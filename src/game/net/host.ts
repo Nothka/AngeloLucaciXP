@@ -203,6 +203,9 @@ export class HostNet {
         }
         break;
       }
+      case "ignite":
+        if (Array.isArray(m.p) && m.p.every(Number.isInteger)) this.game.igniteTnt(m.p[0], m.p[1], m.p[2]);
+        break;
       case "furnace?": {
         g.furnace = m.p;
         const f = this.game.furnaces.get(...m.p);
@@ -278,8 +281,19 @@ export class HostNet {
     this.guests.get(id)?.peer.send({ t: "xp", v: points });
   }
 
-  /** A mob or arrow hurt a guest. */
-  hurtGuest(id: string, amount: number, cause: "mob" | "arrow", fromX: number, fromZ: number) {
+  /** TNT was lit in our world: everyone sees it burn down. */
+  tntPrimed(pos: THREE.Vector3, vel: THREE.Vector3, fuse: number) {
+    const r = (v: number) => Math.round(v * 100) / 100;
+    this.broadcast({ t: "tnt", p: [r(pos.x), r(pos.y), r(pos.z)], v: [r(vel.x), r(vel.y), r(vel.z)], fuse });
+  }
+
+  /** Something blew up in our world. */
+  boom(x: number, y: number, z: number, power: number) {
+    this.broadcast({ t: "boom", p: [x, y, z], power });
+  }
+
+  /** A mob, arrow or explosion hurt a guest. */
+  hurtGuest(id: string, amount: number, cause: "mob" | "arrow" | "explosion", fromX: number, fromZ: number) {
     this.guests.get(id)?.peer.send({ t: "hurt", amount, cause, fx: fromX, fz: fromZ });
   }
 

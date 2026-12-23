@@ -1,9 +1,9 @@
 import { CHUNK_HEIGHT, CHUNK_SIZE } from "../config";
 import {
   B, FLUID_LEVEL, IS_OPAQUE, PASS_CODE, SHAPE_CODE, TILE, TILE_BOTTOM, TILE_FRONT, TILE_SIDE, TILE_TOP,
-  doorState, isLitRedstoneTorch, isRedstoneTorch, isWallTorch, switchFace, switchOn, wallTorchFace, waterHeight16, wirePower,
+  FACES, isPiston, pistonFace, repeaterDelay, repeaterFace, repeaterOn, doorState, isLitRedstoneTorch, isRedstoneTorch, isWallTorch, switchFace, switchOn, wallTorchFace, waterHeight16, wirePower,
 } from "../world/blocks";
-import { wireShape } from "../world/redstone";
+import { wireMask } from "../world/redstone";
 import { R, RA, rIndex } from "../world/lighting";
 
 /**
@@ -110,6 +110,7 @@ const solid = new MeshBuilder();
 const water = new MeshBuilder();
 
 function tileFor(id: number, face: number): number {
+  if (isPiston(id)) return face === pistonFace(id) ? TILE_FRONT[id] : TILE_SIDE[id];
   if (face === 2) return TILE_TOP[id];
   if (face === 3) return TILE_BOTTOM[id];
   if (face === 0 || face === 4) return TILE_FRONT[id];
@@ -405,6 +406,7 @@ function attachedBox(face: number, u0: number, u1: number, v0: number, v1: numbe
     case 2: a = [16 - u1, v0, 16 - w1]; c = [16 - u0, v1, 16 - w0]; break; // wall at +Z
     case 3: a = [w0, v0, u0]; c = [w1, v1, u1]; break; // wall at -X
     case 4: a = [16 - w1, v0, u0]; c = [16 - w0, v1, u1]; break; // wall at +X
+    case 5: a = [u0, 16 - w1, v0]; c = [u1, 16 - w0, v1]; break;
     default: a = [u0, w0, v0]; c = [u1, w1, v1]; // floor
   }
   return [a, c];
@@ -419,22 +421,58 @@ function emitSpecial(b: MeshBuilder, rb: Uint8Array, x: number, y: number, z: nu
     if (yy >= CHUNK_HEIGHT) return B.AIR;
     return rb[rIndex(x + dx + OFF, yy, z + dz + OFF)];
   };
+  if (shape === 11) {
+    const face = pistonFace(id), axis = face >> 1;
+    const min = [0, 0, 0], max = [16, 16, 16];
+    const rodMin = [6, 6, 6], rodMax = [10, 10, 10];
+    min[axis] = face % 2 ? 0 : 12;
+    max[axis] = min[axis] + 4;
+    rodMin[axis] = face % 2 ? 4 : 0;
+    rodMax[axis] = face % 2 ? 16 : 12;
+    emitBox(b, x, y, z, rodMin, rodMax, TILE.piston_rod, sl, bl);
+    emitBox(b, x, y, z, min, max, FACES.map((_, f) => f === face ? TILE_FRONT[id] : TILE_SIDE[id]), sl, bl);
+    return;
+  }
+  if (shape === 12) {
+    const [dx, , dz] = FACES[repeaterFace(id)];
+    const on = repeaterOn(id);
+    emitBox(b, x, y, z, [0, 0, 0], [16, 2, 16], TILE.stone, sl, bl);
+    // Arrow points toward the fixed output post. The rear post slides with delay.
+    for (const [pos, width] of [[0, 1], [1, 3], [2, 2], [3, 1]]) {
+      const u = 8 + dx * pos, v = 8 + dz * pos;
+      const a = dx ? 1 : width, c = dz ? 1 : width;
+      emitBox(b, x, y, z, [u-a, 2, v-c], [u+a, 3, v+c], on ? TILE.signal_on : TILE.signal_off, sl, on ? 15 : bl);
+    }
+    for (const dist of [5, -repeaterDelay(id) - 1]) {
+      const u = 8 + dx * dist, v = 8 + dz * dist;
+      emitBox(b, x, y, z, [u-1, 2, v-1], [u+1, 6, v+1], TILE.piston_rod, sl, bl);
+      emitBox(b, x, y, z, [u-1, 6, v-1], [u+1, 8, v+1], on ? TILE.signal_on : TILE.signal_off, sl, on ? 15 : bl);
+    }
+    return;
+  }
   if (shape === 5) {
     // Flat dust a pixel above the floor, shaped by what it connects to and brighter with power.
     const power = wirePower(id);
     const level = power === 0 ? 0 : power <= 5 ? 1 : power <= 10 ? 2 : 3;
     const getter = { getBlock: (wx: number, wy: number, wz: number) => at(wx - x, wy - y, wz - z) };
-    const form = wireShape(getter, x, y, z);
-    const layer = (form === "cross" ? TILE.wire_cross_0 : TILE.wire_line_0) + level;
+    const mask = wireMask(getter, x, y, z);
+    const layer = TILE.wire_cross_0 + level;
     const px = x * 16, pz = z * 16, py = y * 16 + 1;
-    const glow = Math.max(bl, Math.round(power / 3));
-    // Lines run along X in the texture; turn the UVs for dust running along Z.
-    const uv = form === "z" ? [[0, 0], [0, 16], [16, 16], [16, 0]] : [[0, 0], [16, 0], [16, 16], [0, 16]];
-    b.vertex(px, py, pz, 2, uv[0][0], uv[0][1], layer, sl, glow, 0);
-    b.vertex(px, py, pz + 16, 2, uv[1][0], uv[1][1], layer, sl, glow, 0);
-    b.vertex(px + 16, py, pz + 16, 2, uv[2][0], uv[2][1], layer, sl, glow, 0);
-    b.vertex(px + 16, py, pz, 2, uv[3][0], uv[3][1], layer, sl, glow, 0);
+    const glow = Math.max(bl, Math.round(power / 2));
+    // Crop the four arms of the texture to exactly the sides that receive power.
+    const u0 = mask & 2 ? 0 : 6, u1 = mask & 1 ? 16 : 10;
+    const v0 = mask & 8 ? 0 : 6, v1 = mask & 4 ? 16 : 10;
+    for (const [u, v] of [[u0, v0], [u0, v1], [u1, v1], [u1, v0]]) {
+      b.vertex(px + u, py, pz + v, 2, u, v, layer, sl, glow, 0);
+    }
     b.endQuad(0);
+    if (!IS_OPAQUE[at(0, 1, 0)]) {
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        if (!IS_OPAQUE[at(dx, 0, dz)] || SHAPE_CODE[at(dx, 1, dz)] !== 5) continue;
+        const u = dx ? (dx > 0 ? 15 : 0) : 7, v = dz ? (dz > 0 ? 15 : 0) : 7;
+        emitBox(b, x, y, z, [u, 1, v], [u + (dx ? 1 : 2), 16, v + (dz ? 1 : 2)], power ? TILE.signal_on : TILE.signal_off, sl, glow);
+      }
+    }
     return;
   }
   if (shape === 6 || shape === 7) {
@@ -445,6 +483,8 @@ function emitSpecial(b: MeshBuilder, rb: Uint8Array, x: number, y: number, z: nu
       emitBox(b, x, y, z, a, c, TILE.cobblestone, sl, bl);
       const [ha, hc] = on ? attachedBox(face, 7, 9, 9, 11, 3, 11) : attachedBox(face, 7, 9, 5, 7, 3, 11);
       emitBox(b, x, y, z, ha, hc, TILE.lever, sl, bl);
+      const [ta, tc] = attachedBox(face, 6, 10, on ? 8 : 4, on ? 12 : 8, 9, 12);
+      emitBox(b, x, y, z, ta, tc, on ? TILE.signal_on : TILE.signal_off, sl, on ? 15 : bl);
     } else {
       const [a, c] = attachedBox(face, 5, 11, 6, 10, 0, on ? 1 : 2);
       emitBox(b, x, y, z, a, c, TILE.stone, sl, bl);

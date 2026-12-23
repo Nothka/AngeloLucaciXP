@@ -1,7 +1,7 @@
 import * as THREE from "three";
-import { chunkKey } from "../config";
+import { CHUNK_HEIGHT, chunkKey } from "../config";
 import { rayAABB } from "../player/raycast";
-import { B, I, IS_OPAQUE, isWater } from "../world/blocks";
+import { B, I, IS_OPAQUE, IS_SOLID, isWater } from "../world/blocks";
 import type { World } from "../world/world";
 import type { EntityRecord } from "../save/db";
 import { Mob, type MobSpawnOptions } from "./mob";
@@ -40,11 +40,16 @@ export interface EntityFrame {
   holders?: { x: number; y: number; z: number; item: number }[];
   /** Other players hostile mobs may go after (multiplayer host); each mob picks the nearest. */
   others?: { id: string; x: number; y: number; z: number }[];
+  raining?: boolean;
+  /** Where the player looks from and toward, when mobs may target them. */
+  gaze?: AIContext["gaze"];
 }
 
 /** A mob as sent to guests: id, type, x, y, z, yaw, flags, colour, hit count. */
 export type MobSnapshot = [number, number, number, number, number, number, number, number, number];
-const F_BABY = 1, F_DEAD = 2, F_BURNING = 4, F_AIMING = 8, F_LOVE = 16, F_GROUND = 32, F_ATTACK = 64;
+const F_BABY = 1, F_DEAD = 2, F_BURNING = 4, F_AIMING = 8, F_LOVE = 16, F_GROUND = 32, F_ATTACK = 64, F_SCREAM = 128;
+/** What a mob that dies on fire drops instead of raw meat. */
+const COOKED: Record<number, number> = { [I.RAW_PORKCHOP]: I.COOKED_PORKCHOP, [I.RAW_MEAT]: I.STEAK, [I.RAW_CHICKEN]: I.COOKED_CHICKEN };
 
 const DEATH_SECONDS = 0.6;
 
@@ -106,6 +111,10 @@ export class EntityManager {
       lineOfSight: (ax, ay, az, bx, by, bz) => this.lineOfSight(ax, ay, az, bx, by, bz),
       shootArrow: (mob, target) => this.hooks.shootArrow(mob, target),
       isDay: frame.isDay,
+      raining: !!frame.raining,
+      gaze: frame.gaze ?? null,
+      teleport: (mob, x, y, z, spread) => this.teleport(mob, x, y, z, spread),
+      sound: (mob, sound) => this.hooks.sound(mob, sound),
     };
     this.updateAnimalLife(dt, frame);
     const others = frame.others ?? [];
@@ -125,6 +134,11 @@ export class EntityManager {
       // Mobs in a column that is not loaded wait (their chunk is about to unload or load).
       if (!this.world.isLoaded(bx, bz)) continue;
       mob.inWater = isWater(this.world.getBlock(bx, Math.floor(mob.pos.y + mob.height * 0.4), bz));
+      // Walking into flames: a burn now, and on fire for 8 seconds.
+      if (this.touches(mob, B.FIRE)) {
+        mob.fireTime = 8;
+        mob.hurt(1, { weapon: -1 });
+      }
       // With other players around, each mob goes after whoever is nearest.
       ctx.target = frame.target;
       mob.targetId = "self";
@@ -297,7 +311,7 @@ export class EntityManager {
     for (const m of this.mobs.values()) {
       if ((m.pos.x - x) ** 2 + (m.pos.z - z) ** 2 > r2) continue;
       const flags = (m.baby ? F_BABY : 0) | (m.dead ? F_DEAD : 0) | (m.burning ? F_BURNING : 0) | (m.aiming ? F_AIMING : 0)
-        | (m.love > 0 ? F_LOVE : 0) | (m.onGround ? F_GROUND : 0) | (m.attackAnim < 0.25 ? F_ATTACK : 0);
+        | (m.love > 0 ? F_LOVE : 0) | (m.onGround ? F_GROUND : 0) | (m.attackAnim < 0.25 ? F_ATTACK : 0) | (m.screaming ? F_SCREAM : 0);
       const r = (v: number) => Math.round(v * 100) / 100;
       out.push([m.id, MOB_LIST.findIndex((d) => d.type === m.type), r(m.pos.x), r(m.pos.y), r(m.pos.z), r(m.yaw), flags, m.color, m.hurtCount]);
     }
@@ -322,6 +336,7 @@ export class EntityManager {
       mob.netTarget = { x, y, z, yaw };
       if (mob.baby && !(flags & F_BABY)) mob.growUp();
       mob.burning = !!(flags & F_BURNING);
+      mob.screaming = !!(flags & F_SCREAM);
       mob.aiming = !!(flags & F_AIMING);
       mob.love = flags & F_LOVE ? 1 : 0;
       mob.onGround = !!(flags & F_GROUND);
@@ -348,6 +363,7 @@ export class EntityManager {
         if (d.chance !== undefined && Math.random() >= d.chance) continue;
         let item = d.oneOf ? d.oneOf[Math.floor(Math.random() * d.oneOf.length)] : d.item;
         if (mob.type === "sheep" && item === B.WOOL_WHITE) item = woolFor(mob.color);
+        if (mob.burning) item = COOKED[item] ?? item;
         const n = d.min + Math.floor(Math.random() * (d.max - d.min + 1));
         if (n > 0) this.hooks.spawnDrop(item, n, mob.pos.x, mob.pos.y + 0.5, mob.pos.z);
       }
@@ -357,6 +373,40 @@ export class EntityManager {
       }
     }
     this.hooks.onMobKilled(mob);
+  }
+
+  /** True if any cell the mob's box overlaps holds `id`. */
+  private touches(mob: Mob, id: number) {
+    const x0 = Math.floor(mob.pos.x - mob.half), x1 = Math.floor(mob.pos.x + mob.half);
+    const z0 = Math.floor(mob.pos.z - mob.half), z1 = Math.floor(mob.pos.z + mob.half);
+    const y0 = Math.floor(mob.pos.y), y1 = Math.floor(mob.pos.y + mob.height);
+    for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) if (this.world.getBlock(x, y, z) === id) return true;
+    return false;
+  }
+
+  /**
+   * Blinks a mob to a random spot within `spread` blocks of (x, y, z): it drops
+   * from a random height to the first floor below, which needs three free,
+   * dry blocks above it. Up to 16 tries; false if none worked.
+   */
+  teleport(mob: Mob, x: number, y: number, z: number, spread: number): boolean {
+    const free = (bx: number, by: number, bz: number) => {
+      const id = this.world.getBlock(bx, by, bz);
+      return !IS_SOLID[id] && !isWater(id);
+    };
+    for (let i = 0; i < 16; i++) {
+      const tx = Math.floor(x + (Math.random() * 2 - 1) * spread);
+      const tz = Math.floor(z + (Math.random() * 2 - 1) * spread);
+      if (!this.world.isLoaded(tx, tz)) continue;
+      let ty = Math.min(CHUNK_HEIGHT - 4, Math.floor(y + (Math.random() * 2 - 1) * spread));
+      while (ty > 1 && !this.solidAt(tx, ty - 1, tz)) ty--;
+      if (ty <= 1 || !free(tx, ty, tz) || !free(tx, ty + 1, tz) || !free(tx, ty + 2, tz)) continue;
+      mob.pos.set(tx + 0.5, ty, tz + 0.5);
+      mob.vel.set(0, 0, 0);
+      this.hooks.sound(mob, "teleport");
+      return true;
+    }
+    return false;
   }
 
   /** Samples the segment every quarter block; any opaque block blocks the view. */

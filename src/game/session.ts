@@ -10,16 +10,19 @@ import type { BlockMaterials } from "./render/materials";
 import { SelectionBox } from "./render/selection";
 import { listChunkKeys, listEntityKeys, loadChunk, loadEntities, putWorld, saveChunks, saveEntities, type EntityRecord, type WorldMeta } from "./save/db";
 import { seededChunkAnimals } from "./entities/spawnRules";
+import { Fireflies } from "./render/fireflies";
+import { habitat } from "./audio/habitat";
 import type { Audio } from "./audio/audio";
 import type { GameMode } from "./player/player";
 import { Vitals } from "./player/vitals";
 import {
   BLOCKS, B, I, IS_SOLID, doorState, getItem, isButton, isDoor, isLever, isPlate, isWater, isWheat, leverBlock,
-  buttonBlock, supports, switchFace, switchOn,
+  isRepeater, repeaterDelay, isPiston, isExtended, isWire, isLamp, isRedstoneTorch, buttonBlock, buttonFace, supports, switchFace, switchOn,
 } from "./world/blocks";
 import { BlockUpdates, blockDrops, blockXp } from "./world/blockUpdates";
 import { FallingBlocks } from "./world/gravity";
 import { FurnaceRegistry, type FurnaceState } from "./world/furnaces";
+import { displaceBodies } from "./world/pistons";
 import { RedstoneSim, setDoorOpen } from "./world/redstone";
 import { Weather, rainHearing, rainLandsAt, snowShareAround, type WeatherKind } from "./world/weather";
 import { FishingBobber } from "./entities/fishing";
@@ -52,6 +55,10 @@ import { MOB_LIST, MOB_TYPES, type MobType } from "./entities/mobTypes";
 import { feed } from "./entities/animalLife";
 import { farmlandFor, growthChance, isFarmland } from "./world/farming";
 import { TORCH_FX_RANGE, TorchParticles, hasFlame } from "./render/torchParticles";
+import { FireSim, canFireStay, type FireEnv } from "./world/fire";
+import { TNT_POWER, blastCells, blastImpact, exposure } from "./world/explosion";
+import { FUSE_SECONDS, TntManager, chainFuse } from "./entities/tnt";
+import { FIRE_DRAW_RANGE, FireRenderer } from "./render/fireBlocks";
 
 class DbChunkStore implements ChunkStore {
   constructor(private worldId: string, private keys: Set<string>) {}
@@ -83,8 +90,8 @@ export interface SessionEvents {
 
 const isFurnace = (id: number) => id === B.FURNACE || id === B.FURNACE_LIT;
 /** Items with a right-click action of their own (no "can't be placed" hint for these). */
-const USABLE_ITEMS = new Set<number>([I.BUCKET, I.WATER_BUCKET, I.MILK_BUCKET, I.FISHING_ROD, I.SEEDS, I.REDSTONE, I.WOODEN_DOOR, I.IRON_DOOR, I.BOW, ...THROWN_ITEMS]);
-const usableBlock = (id: number) => id === B.CRAFTING_TABLE || isFurnace(id) || isLever(id) || isButton(id) || (isDoor(id) && !doorState(id).iron);
+const USABLE_ITEMS = new Set<number>([I.BUCKET, I.WATER_BUCKET, I.MILK_BUCKET, I.FISHING_ROD, I.SEEDS, I.REDSTONE, I.WOODEN_DOOR, I.IRON_DOOR, I.BOW, I.FLINT_AND_STEEL, ...THROWN_ITEMS]);
+const usableBlock = (id: number) => id === B.CRAFTING_TABLE || isFurnace(id) || isLever(id) || isRepeater(id) || isButton(id) || (isDoor(id) && !doorState(id).iron);
 
 /** Block ids with a live flame, for fast chunk scans. */
 const FLAME = new Uint8Array(256).map((_, id) => (hasFlame(id) ? 1 : 0));
@@ -114,6 +121,15 @@ export class Session implements NetGame {
   readonly falling: FallingBlocks;
   readonly furnaces: FurnaceRegistry;
   readonly weather: Weather;
+  readonly fire: FireSim;
+  private fireEnv: FireEnv;
+  /** Lit TNT, counting down. */
+  readonly tnt: TntManager;
+  readonly fireFx = new FireRenderer();
+  /** Seconds the player has left on fire, and the clock for its damage. */
+  private fireTime = 0;
+  private burnClock = 0;
+  private crackleTimer = 0;
   private blockUpdates: BlockUpdates;
   /** Pressure plates held down, with seconds until they spring back once nothing stands on them. */
   private plates = new Map<string, number>();
@@ -122,6 +138,9 @@ export class Session implements NetGame {
   private farmland = new Map<string, Set<string>>();
   private cropTimer = 0;
   private ambientTimer = 0;
+  private fireflies = new Fireflies();
+  private glow = 0;
+  private swimTimer = 0;
   private snowTimer = 0;
   /** 0 = rain, 1 = snow where the player is, eased so crossing a biome edge fades one into the other. */
   snowMix = 0;
@@ -234,7 +253,25 @@ export class Session implements NetGame {
     };
     this.fluid = new FluidSimulator(this.world);
     this.redstone = new RedstoneSim(this.world);
+    this.redstone.hooks.ignite = (x, y, z) => this.igniteTnt(x, y, z);
+    this.redstone.hooks.displace = (x, y, z, face) => {
+      // Remote players own their positions. Wait for them to clear the destination.
+      if (this.hostNet?.positions().some(p => p.x + 0.3 > x && p.x - 0.3 < x + 1 &&
+        p.y + 1.8 > y && p.y < y + 1 && p.z + 0.3 > z && p.z - 0.3 < z + 1)) return false;
+      const mobs = [...this.entities.mobs.values()].filter(m => !m.dead);
+      return displaceBodies([this.player, ...mobs], this.entities.solidAt, x, y, z, face);
+    };
     this.weather = new Weather(meta.weather);
+    this.fire = new FireSim(this.world);
+    const session = this;
+    this.fireEnv = {
+      // Rain (not snow) falling on the cell.
+      rainingAt: (x, y, z) => this.weather.raining && this.world.getLight(x, y, z) >> 4 === 15 && !isColdAt(this, x, z),
+      // mobRules is replaced whenever the options change, so it is read each time.
+      get difficulty() { return session.mobRules.peaceful ? 0 : 2; },
+      ignite: (x, y, z) => this.primeTnt(x, y, z),
+    };
+    this.tnt = new TntManager(materials.entity, (x, y, z) => this.world.getLight(x, y, z), (x, y, z) => this.explode(x, y, z, TNT_POWER));
     this.falling = new FallingBlocks(this.world, materials.entity, (id, x, y, z) => {
       if (this.player.mode === "survival") this.drops.spawn(id, 1, x, y, z);
     });
@@ -243,11 +280,13 @@ export class Session implements NetGame {
     });
     // Every block change runs through here: things hanging on the block pop
     // off, then water, redstone and falling sand get their wake-up call.
+    const popped = (x: number, y: number, z: number, id: number) => {
+      if (this.player.mode !== "survival") return;
+      for (const d of blockDrops(id)) this.drops.spawn(d.id, d.count, x + 0.5, y + 0.3, z + 0.5);
+    };
+    this.redstone.hooks.pop = popped;
     this.blockUpdates = new BlockUpdates(this.world, {
-      popped: (x, y, z, id) => {
-        if (this.player.mode !== "survival") return;
-        for (const d of blockDrops(id)) this.drops.spawn(d.id, d.count, x + 0.5, y + 0.3, z + 0.5);
-      },
+      popped,
       changed: (x, y, z, before, after) => {
         this.fluid.notify(x, y, z);
         this.redstone.notify(x, y, z);
@@ -258,7 +297,7 @@ export class Session implements NetGame {
         }
         if (isWheat(after)) this.cropSet(x, z).add(`${x},${y},${z}`);
         if (isFarmland(after)) this.chunkSet(this.farmland, x, z).add(`${x},${y},${z}`);
-        if (hasFlame(after)) this.torchSet(x, z).set(`${x},${y},${z}`, [x, y, z]);
+        this.fire.notify(x, y, z, after);
         // A door's lower half swinging (by hand or by redstone).
         if (isDoor(before) && isDoor(after) && !doorState(after).upper && doorState(before).open !== doorState(after).open) {
           this.audio.door(doorState(after).open, x + 0.5, y + 1, z + 0.5);
@@ -266,6 +305,11 @@ export class Session implements NetGame {
       },
     });
     this.world.onBlockChange = (x, y, z, before, after) => {
+      if (isPiston(before) && isPiston(after) && isExtended(before) !== isExtended(after)) {
+        this.audio.piston(isExtended(after), x + 0.5, y + 0.5, z + 0.5);
+      }
+      // Flames are drawn (and smoke) on every machine, so they are noted before the host/guest split.
+      if (hasFlame(after)) this.torchSet(x, z).set(`${x},${y},${z}`, [x, y, z]);
       // In a friend's world the host runs the world's rules (water, redstone,
       // things popping off): our own edits just go to the host.
       if (this.net instanceof GuestNet) {
@@ -279,7 +323,7 @@ export class Session implements NetGame {
       const drop = BLOCKS[id]?.drop;
       if (drop !== null && drop !== undefined && this.player.mode === "survival") this.drops.spawn(drop, 1, x + 0.5, y + 0.3, z + 0.5);
     };
-    this.group.add(this.world.group, this.drops.group, this.selection.group, this.falling.group, this.torchFx.group);
+    this.group.add(this.fireflies.points, this.world.group, this.drops.group, this.selection.group, this.falling.group, this.torchFx.group, this.tnt.group, this.fireFx.group);
 
     if (meta.player) {
       const p = meta.player;
@@ -300,9 +344,12 @@ export class Session implements NetGame {
       if (meta.mode === "creative") CREATIVE_HOTBAR.forEach((id, i) => (this.inventory.slots[i] = { id, count: 64 }));
     }
 
-    this.player.onStep = (block) => this.audio.block(BLOCKS[block]?.sound ?? "none", "step");
+    this.player.onStep = (block) => {
+      const p = this.player;
+      if (!p.inWater) this.audio.footstep(BLOCKS[block]?.sound ?? "none", p.sprinting, p.sneaking);
+    };
     this.player.onLand = (block, fall) => {
-      if (fall > 1.2) this.audio.block(BLOCKS[block]?.sound ?? "none", "step");
+      if (fall > 1.2 && !this.player.inWater) this.audio.block(BLOCKS[block]?.sound ?? "none", "land");
       // Gentler than one point per block: 4 blocks = 1, 8 = 4, 12 = 6 (3 hearts).
       if (this.player.mode === "survival" && !this.player.inWater) this.vitals.damage(fallDamage(fall), "fall");
     };
@@ -323,6 +370,7 @@ export class Session implements NetGame {
       consumeHeld: () => this.inventory.removeFromSlot(this.inventory.selected, 1),
       onBlockBroken: (x, y, z, id, harvested) => {
         this.playAt(BLOCKS[id].sound, "break", x, y, z);
+        if (id === B.FIRE) this.audio.fizz(x + 0.5, y + 0.5, z + 0.5);
         const tool = this.inventory.held?.id ?? 0;
         this.events.emit("blockBroken", { id, x, y, z, harvested, tool });
         if (this.player.mode === "survival") {
@@ -341,6 +389,9 @@ export class Session implements NetGame {
         if (id === B.WHEAT_0 && this.world.getBlock(x, y - 1, z) === B.FARMLAND) {
           this.hint("dry-farmland", "Seeds only grow with water within 4 blocks of the farmland");
         }
+        if (isPiston(id)) this.hint("piston", "Pistons face you · Power the back or sides");
+        if (isRepeater(id)) this.hint("repeater", "Repeaters face away · Right-click to set delay");
+        if (isWire(id)) this.hint("wire", "Dust carries power 15 blocks · F3 shows strength");
         // Count a wall torch as a torch (and a lever state as a lever) for achievements.
         const placed = getItem(id) ? id : BLOCKS[id]?.drop ?? id;
         this.events.emit("blockPlaced", { id: placed, x, y, z });
@@ -395,6 +446,7 @@ export class Session implements NetGame {
       };
       this.xpOrbs.guest = { spawn: (points, x, y, z) => net.orb(points, x, y, z) };
       this.projectiles.visualOnly = true;
+      this.tnt.visualOnly = true;
       // Moving items in a friend's furnace: tell the host.
       this.inventory.onChange(() => {
         const open = this.guestFurnace;
@@ -664,7 +716,7 @@ export class Session implements NetGame {
    * Damage from mobs and arrows: armor soaks part of it and takes wear; the
    * player is knocked away from the source.
    */
-  hurtPlayer(amount: number, cause: "mob" | "arrow", fromX: number, fromZ: number) {
+  hurtPlayer(amount: number, cause: "mob" | "arrow" | "explosion", fromX: number, fromZ: number) {
     const p = this.player;
     if (p.mode !== "survival" || this.vitals.dead) return;
     const points = this.inventory.armorPoints;
@@ -686,9 +738,10 @@ export class Session implements NetGame {
     const dx = p.pos.x - fromX;
     const dz = p.pos.z - fromZ;
     const len = Math.hypot(dx, dz) || 1;
-    p.vel.x += (dx / len) * (cause === "arrow" ? 3 : 6);
-    p.vel.z += (dz / len) * (cause === "arrow" ? 3 : 6);
-    p.vel.y = Math.max(p.vel.y, cause === "arrow" ? 3 : 4.5);
+    const push = cause === "arrow" ? 3 : cause === "explosion" ? 9 : 6;
+    p.vel.x += (dx / len) * push;
+    p.vel.z += (dz / len) * push;
+    p.vel.y = Math.max(p.vel.y, cause === "arrow" ? 3 : cause === "explosion" ? 7 : 4.5);
   }
 
   /** A Rattler looses an arrow at the target, leading for gravity with a little scatter. */
@@ -824,10 +877,12 @@ export class Session implements NetGame {
         this.events.emit("joined", {});
       }
       if (controls) {
+        const previousSlot = this.inventory.selected;
         for (let i = 0; i < HOTBAR_SIZE; i++) if (input.pressed.has(`Digit${i + 1}`)) this.inventory.selected = i;
         if (input.wheel) {
           this.inventory.selected = (((this.inventory.selected + input.wheel) % HOTBAR_SIZE) + HOTBAR_SIZE) % HOTBAR_SIZE;
         }
+        if (this.inventory.selected !== previousSlot) this.audio.slot();
         if (input.pressed.has("KeyQ")) this.dropHeld(input.keys.has("ControlLeft") || input.keys.has("MetaLeft"));
         if (input.clicked.has(1)) this.pickBlock();
         if (p.mode === "survival") {
@@ -848,6 +903,7 @@ export class Session implements NetGame {
       this.audio.setListener(ears.x, ears.y, ears.z, p.yaw);
       this.interaction.update(dt, input, controls && alive);
       this.updateSurvival(dt, input, controls && alive);
+      this.updateBurning(dt);
       this.drops.update(dt, p, this.daylight, (id, count, wear) => {
         if (this.vitals.dead) return count;
         const left = this.inventory.add(id, count, wear);
@@ -871,6 +927,11 @@ export class Session implements NetGame {
         holders: this.hostNet?.holders(),
         // Overcast skies keep the undead from burning.
         isDay: this.daylight > 0.75 && !this.weather.raining,
+        raining: this.weather.raining && this.snowMix < 0.5,
+        gaze: targetable ? (() => {
+          const e = p.eye(), l = p.look();
+          return { x: e.x, y: e.y, z: e.z, dx: l.x, dy: l.y, dz: l.z };
+        })() : null,
       });
       this.projectiles.update(dt, this.entities.solidAt, {
         player: () => (alive ? { x: p.pos.x, y: p.pos.y, z: p.pos.z, half: p.half, height: p.height } : null),
@@ -879,6 +940,8 @@ export class Session implements NetGame {
         pickupFor: (id) => this.hostNet?.giveArrow(id),
         mobs: () => (this.mobRules.mobs ? this.entities.mobs.values() : []),
         hitMob: (mob, damage, from) => {
+          // Voidwalkers blink out of the way of anything shot or thrown at them.
+          if (mob.type === "enderman") return void this.entities.teleport(mob, mob.pos.x, mob.pos.y, mob.pos.z, 32);
           mob.hurt(damage, { weapon: I.BOW, from: { x: from.x, z: from.z } });
         },
         pickup: () => {
@@ -920,15 +983,24 @@ export class Session implements NetGame {
         this.furnaces.tick(dt, (x, y, z) => (this.world.isLoaded(x, z) ? this.world.getBlock(x, y, z) : null), (out) => SMELT_XP[out] ?? 0);
         this.updatePlates(dt, alive);
         this.updateCrops(dt);
+        this.fire.tick(dt, this.fireEnv);
       }
+      this.tnt.update(dt, this.entities.solidAt);
       this.updateFishing(dt);
       if (this.weather.update(dt)) this.onLightning?.();
       if (!guest) this.updateSnowfall(dt);
       this.net?.update(dt, (x, y, z) => this.world.getLight(x, y, z), this.daylight);
       this.torchFx.update(dt, p.eye(), this.nearbyTorches());
+      this.updateFireFx(dt);
       this.ambientTimer -= dt;
       if (this.ambientTimer <= 0) {
         this.ambientTimer = 0.25;
+        const x = Math.floor(ears.x), y = Math.floor(ears.y), z = Math.floor(ears.z);
+        const col = this.world.generator.column(x, z);
+        const scene = habitat(col.biome, this.time, this.world.getLight(x, y, z) >> 4,
+          col.height - y, this.weather.rain, p.headInWater);
+        this.audio.environment(scene);
+        this.glow = scene.fireflies;
         // Snow or rain is decided where you stand, for all the weather around you.
         const target = snowShareAround(p.pos.x, p.pos.z, (x, z) => isColdAt(this, x, z)) >= 0.5 ? 1 : 0;
         if (this.snowTarget < 0) this.snowMix = target;
@@ -942,6 +1014,7 @@ export class Session implements NetGame {
           this.audio.setRain(rain * heard.volume, heard.covered);
         }
       }
+      this.fireflies.update(dt, this.world, ears, this.glow);
       if (this.snowTarget >= 0) this.snowMix += (this.snowTarget - this.snowMix) * (1 - Math.exp(-dt / 0.8));
 
       // Water flows on its own clock, a quarter second per step.
@@ -951,7 +1024,15 @@ export class Session implements NetGame {
         this.fluid.tick();
       }
 
-      if (p.inWater && !this.wasInWater) this.events.emit("enterWater", {});
+      this.swimTimer = Math.max(0, this.swimTimer - dt);
+      if (p.inWater && !this.wasInWater) {
+        this.events.emit("enterWater", {});
+        if (this.swimTimer === 0) this.audio.splash();
+        this.swimTimer = 0.6;
+      } else if (p.inWater && controls && this.swimTimer === 0 && Math.hypot(p.vel.x, p.vel.z) > 0.8) {
+        this.audio.swim(p.headInWater);
+        this.swimTimer = p.sprinting ? 0.44 : 0.66;
+      }
       this.wasInWater = p.inWater;
       const day = Math.floor(this.time / DAY_TICKS);
       if (day > this.lastDay) {
@@ -1023,13 +1104,15 @@ export class Session implements NetGame {
       if (xpDrop > 0) this.xpOrbs.spawn(xpDrop, p.pos.x, Math.max(p.pos.y, 1) + 0.5, p.pos.z);
       this.bowDraw = 0;
       this.deathHandled = true;
-      // Everything you carried spills where you fell.
-      for (let i = 0; i < this.inventory.slots.length; i++) {
-        const s = this.inventory.slots[i];
-        if (!s) continue;
-        const vel = new THREE.Vector3((Math.random() - 0.5) * 4, 3 + Math.random() * 2, (Math.random() - 0.5) * 4);
-        this.drops.spawn(s.id, s.count, p.pos.x, Math.max(p.pos.y, 1) + 1, p.pos.z, vel, 1, s.wear);
-        this.inventory.slots[i] = null;
+      // Everything you carried and wore spills where you fell.
+      for (const list of [this.inventory.slots, this.inventory.armor]) {
+        for (let i = 0; i < list.length; i++) {
+          const s = list[i];
+          if (!s) continue;
+          const vel = new THREE.Vector3((Math.random() - 0.5) * 4, 3 + Math.random() * 2, (Math.random() - 0.5) * 4);
+          this.drops.spawn(s.id, s.count, p.pos.x, Math.max(p.pos.y, 1) + 1, p.pos.z, vel, 1, s.wear);
+          list[i] = null;
+        }
       }
       this.inventory.changed();
       this.events.emit("died", { cause: this.vitals.lastCause });
@@ -1042,6 +1125,12 @@ export class Session implements NetGame {
   /** Right-click on a block that does something. */
   private useBlock(x: number, y: number, z: number, id: number): boolean {
     const w = this.world;
+    if (id === B.TNT && this.inventory.held?.id === I.FLINT_AND_STEEL) {
+      if (this.net instanceof GuestNet) this.net.ignite(x, y, z);
+      else this.igniteTnt(x, y, z);
+      this.struck(x, y, z);
+      return true;
+    }
     if (id === B.CRAFTING_TABLE) {
       this.hooks.openCrafting();
       return true;
@@ -1057,6 +1146,15 @@ export class Session implements NetGame {
       this.hooks.openFurnace(this.furnaces.get(x, y, z));
       return true;
     }
+    if (isRepeater(id)) {
+      const delay = repeaterDelay(id);
+      const next = delay % 4 + 1;
+      w.setBlock(x, y, z, id + (next - delay) * 2);
+      this.audio.switchClick(true, x + 0.5, y + 0.5, z + 0.5);
+      this.onHint?.(`Repeater · ${next} tick${next === 1 ? "" : "s"} · ${next * 100} ms`);
+      this.swung();
+      return true;
+    }
     if (isLever(id)) {
       const on = !switchOn(id);
       w.setBlock(x, y, z, leverBlock(switchFace(id), on));
@@ -1066,7 +1164,7 @@ export class Session implements NetGame {
     }
     if (isButton(id)) {
       if (switchOn(id)) return true;
-      const face = switchFace(id);
+      const face = buttonFace(id);
       w.setBlock(x, y, z, buttonBlock(face, true));
       this.audio.switchClick(true, x + 0.5, y + 0.5, z + 0.5);
       this.swung();
@@ -1166,7 +1264,150 @@ export class Session implements NetGame {
       this.throwHeld(held.id);
       return true;
     }
+    if (held.id === I.FLINT_AND_STEEL) {
+      if (!hit) return false;
+      // Fire goes in the cell in front of the face you strike, if it can stay there.
+      const x = hit.x + hit.nx, y = hit.y + hit.ny, z = hit.z + hit.nz;
+      if (w.getBlock(x, y, z) === B.AIR && canFireStay(w, x, y, z)) w.setBlock(x, y, z, B.FIRE);
+      this.struck(x, y, z);
+      return true;
+    }
     return false;
+  }
+
+  /** Flint and steel used: a strike sound, a swing and a point of wear. */
+  private struck(x: number, y: number, z: number) {
+    this.audio.strike(x + 0.5, y + 0.5, z + 0.5);
+    this.wearHeld(1);
+    this.swung();
+  }
+
+  /** Lights the TNT block at (x, y, z). Host or solo; guests ask the host. */
+  igniteTnt(x: number, y: number, z: number) {
+    if (this.world.getBlock(x, y, z) !== B.TNT || !this.world.setBlock(x, y, z, B.AIR)) return;
+    this.primeTnt(x, y, z);
+  }
+
+  /** A TNT block (already removed) at (x, y, z) starts its fuse; friends see it too. */
+  private primeTnt(x: number, y: number, z: number, fuse = FUSE_SECONDS) {
+    const t = this.tnt.prime(x, y, z, fuse);
+    this.audio.fuse(x + 0.5, y + 0.5, z + 0.5);
+    this.hostNet?.tntPrimed(t.pos, t.vel, fuse);
+  }
+
+  /**
+   * A blast at (x, y, z): blocks it reaches break and drop as if mined (in
+   * Survival), TNT it reaches goes off a moment later, and everything near
+   * is hurt (Normal difficulty; nothing on Peaceful) and thrown.
+   */
+  private explode(x: number, y: number, z: number, power: number) {
+    this.audio.explosion(x, y, z);
+    this.torchFx.burst(x, y, z, power);
+    this.hostNet?.boom(x, y, z, power);
+    const w = this.world;
+    for (const [bx, by, bz] of blastCells(w, x, y, z, power)) {
+      const id = w.getBlock(bx, by, bz);
+      if (!w.setBlock(bx, by, bz, B.AIR)) continue;
+      if (id === B.TNT) this.primeTnt(bx, by, bz, chainFuse());
+      else if (this.player.mode === "survival") for (const d of blockDrops(id)) this.drops.spawn(d.id, d.count, bx + 0.5, by + 0.5, bz + 0.5);
+    }
+    const reach = power * 2;
+    const impact = (b: { x: number; y: number; z: number; half: number; height: number }) => {
+      const d = Math.hypot(b.x - x, b.y - y, b.z - z);
+      return d < reach ? blastImpact(d, power, exposure(w, x, y, z, b)) : null;
+    };
+    const peaceful = this.mobRules.peaceful;
+    if (this.mobRules.mobs) {
+      for (const mob of this.entities.mobs.values()) {
+        if (mob.dead || mob.remote) continue;
+        const hit = impact({ x: mob.pos.x, y: mob.pos.y, z: mob.pos.z, half: mob.half, height: mob.height });
+        if (!hit?.damage) continue;
+        mob.hurt(hit.damage, { weapon: -1 });
+        const dir = new THREE.Vector3(mob.pos.x - x, mob.pos.y + mob.height * 0.85 - y, mob.pos.z - z).normalize();
+        mob.vel.addScaledVector(dir, hit.impact * 16);
+        mob.knockTime = 0.6;
+      }
+    }
+    const p = this.player;
+    const hitMe = impact({ x: p.pos.x, y: p.pos.y, z: p.pos.z, half: p.half, height: p.height });
+    if (hitMe?.damage && !peaceful) this.hurtPlayer(hitMe.damage, "explosion", x, z);
+    for (const g of this.hostNet?.bodies() ?? []) {
+      const hit = impact(g);
+      if (hit?.damage && !peaceful) this.hostNet!.hurtGuest(g.id, hit.damage, "explosion", x, z);
+    }
+    // Other lit TNT gets flung about.
+    for (const t of this.tnt.near(x, y, z, reach)) {
+      const dir = t.pos.clone().sub(new THREE.Vector3(x, y, z));
+      const k = 1 - dir.length() / reach;
+      t.vel.addScaledVector(dir.normalize(), k * 16);
+    }
+  }
+
+  /** Guests: the host lit TNT; show it burning down. */
+  tntShown(pos: THREE.Vector3, vel: THREE.Vector3, fuse: number) {
+    this.tnt.add(pos, vel, fuse);
+    this.audio.fuse(pos.x, pos.y + 0.5, pos.z);
+  }
+
+  /** Guests: something blew up in the host's world (the blocks and the damage come separately). */
+  explosionShown(x: number, y: number, z: number, power: number) {
+    this.tnt.removeNear(x, y, z);
+    this.audio.explosion(x, y, z);
+    this.torchFx.burst(x, y, z, power);
+  }
+
+  /** True while the player is on fire (for the flames over the screen). */
+  get burning() {
+    return this.fireTime > 0;
+  }
+
+  /**
+   * Fire: standing in flames burns (paced by the half second of protection
+   * after each hit) and sets you alight for 8 seconds, which burns 1 a
+   * second. Water, or rain on your head, puts it out.
+   */
+  private updateBurning(dt: number) {
+    const p = this.player;
+    if (p.mode !== "survival" || this.vitals.dead) {
+      this.fireTime = 0;
+      return;
+    }
+    const sky = this.world.getLight(Math.floor(p.pos.x), Math.floor(p.pos.y + p.height - 0.2), Math.floor(p.pos.z)) >> 4;
+    const doused = p.inWater || (this.weather.raining && this.snowMix < 0.5 && sky === 15);
+    if (this.touchesFire()) {
+      this.vitals.damage(1, "fire");
+      if (!doused) this.fireTime = Math.max(this.fireTime, 8);
+    }
+    if (doused) this.fireTime = 0;
+    if (this.fireTime <= 0) return;
+    this.fireTime -= dt;
+    this.burnClock += dt;
+    if (this.burnClock >= 1) {
+      this.burnClock = 0;
+      this.vitals.damage(1, "fire");
+    }
+  }
+
+  private touchesFire() {
+    const p = this.player;
+    const x0 = Math.floor(p.pos.x - p.half), x1 = Math.floor(p.pos.x + p.half);
+    const z0 = Math.floor(p.pos.z - p.half), z1 = Math.floor(p.pos.z + p.half);
+    const y0 = Math.floor(p.pos.y), y1 = Math.floor(p.pos.y + p.height);
+    for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) if (this.world.getBlock(x, y, z) === B.FIRE) return true;
+    return false;
+  }
+
+  /** Draws the fire blocks around the player and lets one crackle now and then. */
+  private updateFireFx(dt: number) {
+    const fires: [number, number, number][] = [];
+    for (const [x, y, z, id] of this.nearbyTorches(FIRE_DRAW_RANGE)) if (id === B.FIRE) fires.push([x, y, z]);
+    this.fireFx.update(this.playTime, this.player.eye(), fires);
+    this.crackleTimer -= dt;
+    if (fires.length && this.crackleTimer <= 0) {
+      this.crackleTimer = 0.4 + Math.random() * 0.8;
+      const [x, y, z] = fires[Math.floor(Math.random() * fires.length)];
+      this.audio.crackle(x + 0.5, y + 0.5, z + 0.5);
+    }
   }
 
   /** Snowballs and eggs fly where you look and break where they land. */
@@ -1331,22 +1572,35 @@ export class Session implements NetGame {
       const id = b[i];
       const crop = id >= B.WHEAT_0 && id <= B.WHEAT_7;
       const soil = isFarmland(id);
-      if (!crop && !soil && !FLAME[id]) continue;
+      const circuit = isWire(id) || isPiston(id) || isRepeater(id) || isLamp(id) || isRedstoneTorch(id)
+        || isButton(id) || isDoor(id) || isLever(id) || id === B.REDSTONE_BLOCK || id === B.PRESSURE_PLATE_ON;
+      if (!crop && !soil && !FLAME[id] && !circuit) continue;
       const x = i % CHUNK_SIZE;
       const z = Math.floor(i / CHUNK_SIZE) % CHUNK_SIZE;
       const y = Math.floor(i / (CHUNK_SIZE * CHUNK_SIZE));
       if (blockIndex(x, y, z) !== i) continue;
       const wx = chunk.cx * CHUNK_SIZE + x, wz = chunk.cz * CHUNK_SIZE + z;
+      if (circuit && !(this.net instanceof GuestNet)) {
+        // Re-evaluate saved circuits, including delayed actions interrupted by save and quit.
+        this.redstone.wake(wx, y, wz);
+        if (id === B.PRESSURE_PLATE_ON) this.plates.set(`${wx},${y},${wz}`, 0.5);
+        if (isButton(id) && switchOn(id)) this.redstone.schedule(`button:${wx},${y},${wz}`, 1, () => {
+          if (this.world.getBlock(wx, y, wz) === id) this.world.setBlock(wx, y, wz, id - 1);
+        });
+      }
       if (crop) this.cropSet(wx, wz).add(`${wx},${y},${wz}`);
       else if (soil) this.chunkSet(this.farmland, wx, wz).add(`${wx},${y},${wz}`);
-      else this.torchSet(wx, wz).set(`${wx},${y},${wz}`, [wx, y, wz]);
+      else if (FLAME[id]) {
+        this.torchSet(wx, wz).set(`${wx},${y},${wz}`, [wx, y, wz]);
+        if (id === B.FIRE) this.fire.notify(wx, y, wz, id);
+      }
     }
   }
 
-  /** Torches near the player that still have a flame (gone ones are forgotten). */
-  private *nearbyTorches(): Generator<[number, number, number, number]> {
+  /** Torches (and fires) near the player that still have a flame (gone ones are forgotten). */
+  private *nearbyTorches(range = TORCH_FX_RANGE): Generator<[number, number, number, number]> {
     const p = this.player.pos;
-    const r = Math.ceil(TORCH_FX_RANGE / CHUNK_SIZE);
+    const r = Math.ceil(range / CHUNK_SIZE);
     const pcx = Math.floor(p.x / CHUNK_SIZE), pcz = Math.floor(p.z / CHUNK_SIZE);
     for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
       const set = this.torches.get(`${pcx + dx},${pcz + dz}`);
@@ -1577,6 +1831,9 @@ export class Session implements NetGame {
     this.fluid.clear();
     this.redstone.clear();
     this.falling.clear();
+    this.fire.clear();
+    this.tnt.clear();
+    this.fireflies.dispose();
     this.torchFx.clear();
     this.removeBobber();
     this.entities.clear();

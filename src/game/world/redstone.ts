@@ -1,11 +1,16 @@
+import { movePiston, type PistonHooks } from "./pistons";
+import { CHUNK_HEIGHT } from "../config";
 import {
+  FACES, isPiston, isExtended, pistonFace, isRepeater, repeaterFace, repeaterOn, repeaterDelay, isLamp,
   ATTACH_DIRS, B, IS_OPAQUE, IS_SOLID, doorBlock, doorState, isButton, isDoor, isLever, isLitRedstoneTorch, isPlate, isRedstoneTorch, isWire,
   redstoneTorchLit, supportDir, switchFace, switchOn, wireBlock, wirePower,
 } from "./blocks";
 
 /**
- * Redstone, simplified from the classic rules:
- *  - Sources (15): a lever or button that is on, a pressed plate, a lit redstone torch.
+ * Blockvale circuit rules:
+ *  - Sources (15): switches, plates, redstone blocks, lit torches and repeater outputs.
+ *  - Repeaters read the rear and output in front after 1–4 ticks. Side inputs lock them.
+ *  - Pistons ignore power coming through their moving face. Lamps stay lit two extra ticks.
  *  - Dust takes the strongest neighbouring signal minus one: from dust beside
  *    it (also one step up or down a block edge), or 15 straight from a source
  *    or a strongly powered block next to it.
@@ -21,23 +26,39 @@ export interface BlockGetter {
   getBlock(x: number, y: number, z: number): number;
 }
 
-const N6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as const;
+const N6 = FACES;
 const N4 = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
 
 /** Signal a block emits on its own. */
 export function sourcePower(id: number): number {
-  if (isLitRedstoneTorch(id) || id === B.PRESSURE_PLATE_ON) return 15;
+  if (id === B.REDSTONE_BLOCK || isLitRedstoneTorch(id) || id === B.PRESSURE_PLATE_ON) return 15;
   if ((isLever(id) || isButton(id)) && switchOn(id)) return 15;
   return 0;
 }
 
-const isConductor = (id: number) => IS_OPAQUE[id] === 1 && IS_SOLID[id] === 1;
+const isConductor = (id: number) => IS_OPAQUE[id] === 1 && IS_SOLID[id] === 1 && !isPiston(id) && id !== B.REDSTONE_BLOCK;
+
+// dx/dy/dz is the offset from the receiver to its neighbour.
+function pointsAt(id: number, dx: number, dy: number, dz: number) {
+  if (!repeaterOn(id)) return false;
+  const [a, b, c] = FACES[repeaterFace(id)];
+  return dx === -a && dy === -b && dz === -c;
+}
+
+function emits(id: number, dx: number, dy: number, dz: number) {
+  if (pointsAt(id, dx, dy, dz)) return true;
+  if (!sourcePower(id)) return false;
+  if (!isRedstoneTorch(id)) return true;
+  const [a, b, c] = supportDir(id)!;
+  return dx !== -a || dy !== -b || dz !== -c;
+}
 
 /** Strong power: a switch attached to this block, a pressed plate on top, or a lit torch underneath. */
 export function stronglyPowered(w: BlockGetter, x: number, y: number, z: number): boolean {
   if (!isConductor(w.getBlock(x, y, z))) return false;
   for (const [dx, dy, dz] of N6) {
     const id = w.getBlock(x + dx, y + dy, z + dz);
+    if (pointsAt(id, dx, dy, dz)) return true;
     if ((isLever(id) || isButton(id)) && switchOn(id)) {
       const [ax, ay, az] = ATTACH_DIRS[switchFace(id)];
       if (dx + ax === 0 && dy + ay === 0 && dz + az === 0) return true;
@@ -53,7 +74,9 @@ export function blockPowered(w: BlockGetter, x: number, y: number, z: number): b
   if (!isConductor(w.getBlock(x, y, z))) return false;
   if (stronglyPowered(w, x, y, z)) return true;
   if (wirePower(w.getBlock(x, y + 1, z)) > 0) return true;
-  for (const [dx, dz] of N4) if (wirePower(w.getBlock(x + dx, y, z + dz)) > 0) return true;
+  for (const [dx, dz] of N4) {
+    if (wirePower(w.getBlock(x + dx, y, z + dz)) && wirePoints(w, x + dx, y, z + dz, -dx, -dz)) return true;
+  }
   return false;
 }
 
@@ -62,7 +85,7 @@ export function wireTarget(w: BlockGetter, x: number, y: number, z: number): num
   let best = 0;
   for (const [dx, dy, dz] of N6) {
     const id = w.getBlock(x + dx, y + dy, z + dz);
-    if (sourcePower(id) > 0) return 15;
+    if (emits(id, dx, dy, dz)) return 15;
     if (isConductor(id) && stronglyPowered(w, x + dx, y + dy, z + dz)) return 15;
   }
   const upOpen = !IS_OPAQUE[w.getBlock(x, y + 1, z)];
@@ -77,10 +100,13 @@ export function wireTarget(w: BlockGetter, x: number, y: number, z: number): num
 }
 
 /** Is any signal reaching a cell (for doors): a source, live dust, or a powered block next to it. */
-export function cellReceivesPower(w: BlockGetter, x: number, y: number, z: number): boolean {
-  for (const [dx, dy, dz] of N6) {
+export function cellReceivesPower(w: BlockGetter, x: number, y: number, z: number, ignoreFace = -1): boolean {
+  for (const dir of N6) {
+    if (dir === FACES[ignoreFace]) continue;
+    const [dx, dy, dz] = dir;
     const id = w.getBlock(x + dx, y + dy, z + dz);
-    if (sourcePower(id) > 0 || wirePower(id) > 0) return true;
+    if (emits(id, dx, dy, dz)) return true;
+    if (wirePower(id) && (dy === 1 || (dy === 0 && wirePoints(w, x + dx, y, z + dz, -dx, -dz)))) return true;
     if (blockPowered(w, x + dx, y + dy, z + dz)) return true;
   }
   return false;
@@ -92,22 +118,48 @@ export function torchShouldBeLit(w: BlockGetter, x: number, y: number, z: number
   return !blockPowered(w, x + dx, y + dy, z + dz);
 }
 
-/** Which way dust is drawn: along X, along Z, or a cross. */
-export function wireShape(w: BlockGetter, x: number, y: number, z: number): "x" | "z" | "cross" {
-  const connects = (dx: number, dz: number) => {
+/** Four connection bits in N4 order. A lone connection continues straight through. */
+export function wireMask(w: BlockGetter, x: number, y: number, z: number) {
+  let mask = 0;
+  for (let i = 0; i < N4.length; i++) {
+    const [dx, dz] = N4[i];
     const id = w.getBlock(x + dx, y, z + dz);
-    if (isWire(id) || sourcePower(id) > 0 || isRedstoneTorch(id) || isLever(id) || isButton(id) || isPlate(id) || isDoor(id)) return true;
-    if (isWire(w.getBlock(x + dx, y - 1, z + dz)) && !IS_OPAQUE[id]) return true;
-    return !IS_OPAQUE[w.getBlock(x, y + 1, z)] && isWire(w.getBlock(x + dx, y + 1, z + dz));
-  };
-  const ex = connects(1, 0) || connects(-1, 0);
-  const ez = connects(0, 1) || connects(0, -1);
-  if (ex && !ez) return "x";
-  if (ez && !ex) return "z";
-  return "cross";
+    const connected = isWire(id) || !!sourcePower(id) || isRedstoneTorch(id) || isLever(id) || isButton(id) || isPlate(id)
+      || (isRepeater(id) && Math.abs(FACES[repeaterFace(id)][0]) === Math.abs(dx))
+      || (!IS_OPAQUE[id] && isWire(w.getBlock(x + dx, y - 1, z + dz)))
+      || (IS_OPAQUE[id] && !IS_OPAQUE[w.getBlock(x, y + 1, z)] && isWire(w.getBlock(x + dx, y + 1, z + dz)));
+    if (connected) mask |= 1 << i;
+  }
+  if (!mask) return 15;
+  if (!(mask & 3)) return 12;
+  if (!(mask & 12)) return 3;
+  return mask;
+}
+
+function wirePoints(w: BlockGetter, x: number, y: number, z: number, dx: number, dz: number) {
+  const bit = dx ? (dx > 0 ? 1 : 2) : (dz > 0 ? 4 : 8);
+  return !!(wireMask(w, x, y, z) & bit);
+}
+
+export function wireShape(w: BlockGetter, x: number, y: number, z: number) {
+  const mask = wireMask(w, x, y, z);
+  return mask === 3 ? "x" : mask === 12 ? "z" : "cross";
+}
+
+function repeaterInput(w: BlockGetter, x: number, y: number, z: number, id: number) {
+  const [dx, , dz] = FACES[repeaterFace(id)];
+  const rear = w.getBlock(x - dx, y, z - dz);
+  return emits(rear, -dx, 0, -dz) || wirePower(rear) > 0 || blockPowered(w, x - dx, y, z - dz);
+}
+
+export function repeaterLocked(w: BlockGetter, x: number, y: number, z: number, id: number) {
+  const [dx, , dz] = FACES[repeaterFace(id)];
+  return pointsAt(w.getBlock(x + dz, y, z + dx), dz, 0, dx)
+    || pointsAt(w.getBlock(x - dz, y, z - dx), -dz, 0, -dx);
 }
 
 export interface RedstoneWorld extends BlockGetter {
+  isLoaded?(x: number, z: number): boolean;
   setBlock(x: number, y: number, z: number, id: number): boolean;
 }
 
@@ -120,11 +172,13 @@ const pack = (x: number, y: number, z: number) => `${x},${y},${z}`;
  */
 export class RedstoneSim {
   private queue = new Map<string, [number, number, number]>();
-  /** Torch flips and button releases, by game time. */
+  /** Delayed component changes, by game time. */
   private scheduled = new Map<string, { at: number; run: () => void }>();
   /** Last redstone signal seen by each door (wooden doors only follow changes). */
   private doorPower = new Map<string, boolean>();
   private time = 0;
+
+  readonly hooks: PistonHooks & { ignite?(x: number, y: number, z: number): void } = {};
 
   constructor(private world: RedstoneWorld, private budget = 4096) {}
 
@@ -132,10 +186,15 @@ export class RedstoneSim {
     return this.queue.size + this.scheduled.size;
   }
 
+  /** Recheck a saved component without simulating a fresh neighbour change. */
+  wake(x: number, y: number, z: number) {
+    this.queue.set(pack(x, y, z), [x, y, z]);
+  }
+
   notify(x: number, y: number, z: number) {
     for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
       const yy = y + dy;
-      if (yy < 0 || yy >= 128) continue;
+      if (yy < 0 || yy >= CHUNK_HEIGHT) continue;
       const k = pack(x + dx, yy, z + dz);
       if (!this.queue.has(k)) this.queue.set(k, [x + dx, yy, z + dz]);
     }
@@ -154,7 +213,7 @@ export class RedstoneSim {
   tick(dt: number) {
     this.time += dt;
     for (const [k, s] of [...this.scheduled]) {
-      if (s.at <= this.time) {
+      if (s.at <= this.time + 1e-8 && this.scheduled.get(k) === s) {
         this.scheduled.delete(k);
         s.run();
       }
@@ -180,10 +239,65 @@ export class RedstoneSim {
       else if (target > now) w.setBlock(x, y, z, wireBlock(target));
       return;
     }
+    if (isRepeater(id)) {
+      const key = "repeat:" + pack(x, y, z);
+      const on = repeaterInput(w, x, y, z, id);
+      if (repeaterLocked(w, x, y, z, id)) {
+        this.scheduled.delete(key);
+      } else if (on !== repeaterOn(id) && !this.scheduled.has(key)) {
+        this.schedule(key, repeaterDelay(id) * 0.1, () => {
+          const now = w.getBlock(x, y, z);
+          if (now !== id) return this.update(x, y, z);
+          if (repeaterLocked(w, x, y, z, id)) return;
+          // A short pulse is stretched to one full delay. Cancel a falling edge if power returned.
+          if (on || !repeaterInput(w, x, y, z, id)) w.setBlock(x, y, z, id ^ 1);
+        });
+      }
+      return;
+    }
+    if (isPiston(id)) {
+      const key = "piston:" + pack(x, y, z);
+      // During streaming an absent power source looks like air. Defer until we can read all inputs.
+      if (w.isLoaded && N4.some(([dx, dz]) => !w.isLoaded!(x + dx * 2, z + dz * 2))) {
+        this.schedule(key, 0.25, () => this.update(x, y, z));
+        return;
+      }
+      const extend = cellReceivesPower(w, x, y, z, pistonFace(id));
+      if (extend === isExtended(id)) this.scheduled.delete(key);
+      else if (!this.scheduled.has(key)) {
+        this.schedule(key, 0.1, () => {
+          if (w.getBlock(x, y, z) !== id) return this.update(x, y, z);
+          if (cellReceivesPower(w, x, y, z, pistonFace(id)) !== extend) return;
+          if (!movePiston(w, x, y, z, extend, this.hooks)) {
+            // A distant obstruction or an unloaded chunk can change without waking the base.
+            this.schedule(key, 0.25, () => this.update(x, y, z));
+          }
+        });
+      }
+      return;
+    }
+    if (isLamp(id)) {
+      const on = cellReceivesPower(w, x, y, z);
+      const key = "lamp:" + pack(x, y, z);
+      if (on) {
+        this.scheduled.delete(key);
+        if (id === B.REDSTONE_LAMP) w.setBlock(x, y, z, B.REDSTONE_LAMP_ON);
+      } else if (id === B.REDSTONE_LAMP_ON && !this.scheduled.has(key)) {
+        this.schedule(key, 0.2, () => {
+          if (w.getBlock(x, y, z) === B.REDSTONE_LAMP_ON && !cellReceivesPower(w, x, y, z)) w.setBlock(x, y, z, B.REDSTONE_LAMP);
+        });
+      }
+      return;
+    }
+    if (id === B.TNT && this.hooks.ignite && cellReceivesPower(w, x, y, z)) {
+      this.hooks.ignite(x, y, z);
+      return;
+    }
     if (isRedstoneTorch(id)) {
       const lit = torchShouldBeLit(w, x, y, z);
-      if (lit !== isLitRedstoneTorch(id)) {
-        this.schedule(`torch:${x},${y},${z}`, 0.1, () => {
+      const key = "torch:" + pack(x, y, z);
+      if (lit !== isLitRedstoneTorch(id) && !this.scheduled.has(key)) {
+        this.schedule(key, 0.1, () => {
           const now = w.getBlock(x, y, z);
           if (!isRedstoneTorch(now)) return;
           const want = torchShouldBeLit(w, x, y, z);
@@ -212,6 +326,7 @@ export class RedstoneSim {
   clear() {
     this.queue.clear();
     this.scheduled.clear();
+    this.doorPower.clear();
   }
 }
 

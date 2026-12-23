@@ -7,7 +7,7 @@ export const MAX_HEALTH = 20;
 export const MAX_FOOD = 20;
 export const MAX_AIR = 300;
 
-export type DamageCause = "fall" | "drown" | "starve" | "void" | "mob" | "arrow" | "kill";
+export type DamageCause = "fall" | "drown" | "starve" | "void" | "mob" | "arrow" | "kill" | "fire" | "explosion";
 
 export interface VitalsData {
   health: number;

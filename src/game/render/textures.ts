@@ -418,6 +418,24 @@ function paintObsidian(p: Pixels, rand: () => number) {
   }
 }
 
+/** TNT: red paper wrapping with a white label (side), a fuse on top, plain underside. */
+function paintTnt(p: Pixels, rand: () => number, face: "side" | "top" | "bottom") {
+  const red = noisePalette(rand, ["#c8341e", "#b82c18", "#d23f26", "#a52614"]);
+  if (face !== "side") {
+    const grey = noisePalette(rand, face === "top" ? ["#c9c4b8", "#bdb7aa", "#d4cfc4"] : ["#a8a296", "#9c968a", "#b2ac9f"]);
+    p.fill(() => grey());
+    // The sticks bundled inside show as rings.
+    for (const [cx, cy] of [[4, 4], [11, 4], [4, 11], [11, 11]]) {
+      for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) if (Math.abs(Math.hypot(x, y) - 2) < 0.6) p.set(cx + x, cy + y, red());
+    }
+    if (face === "top") for (const [x, y] of [[7, 7], [8, 7], [7, 8], [8, 8], [8, 6], [9, 5]]) p.set(x, y, y < 7 ? "#3a3a3a" : "#5a5450");
+    return;
+  }
+  p.fill((x, y) => (y >= 5 && y <= 10 ? (y === 5 || y === 10 ? "#d8d4ca" : "#f2efe8") : x % 4 === 0 ? "#9a2412" : red()));
+  const glyphs = ["###.#..#.###", ".#..##.#..#.", ".#..#.##..#.", ".#..#..#..#."];
+  glyphs.forEach((row, y) => [...row].forEach((ch, x) => ch === "#" && p.set(x + 2, y + 6, "#1e1a18")));
+}
+
 function paintBricks(p: Pixels, rand: () => number) {
   p.fill((x, y) => {
     const row = Math.floor(y / 4);
@@ -536,6 +554,25 @@ function paintDoor(p: Pixels, rand: () => number, iron: boolean, upper: boolean)
   }
 }
 
+function paintPiston(p: Pixels, r: () => number, sticky: boolean) {
+  p.fill((x, y) => {
+    const d = Math.min(x, y, 15 - x, 15 - y);
+    if (!d) return "#543824";
+    if (d === 1) return "#f4c278";
+    if (sticky && (d >= 4 || r() < 0.48)) return r() < 0.52 ? "#73af43" : "#a8d95b";
+    return y % 4 === 0 ? "#9a5c2a" : r() < 0.32 ? "#bf843f" : "#d69a4e";
+  });
+}
+
+function paintLamp(p: Pixels, on: boolean) {
+  p.fill((x, y) => {
+    const d = Math.min(x, y, 15 - x, 15 - y);
+    if (!d || Math.abs(x - 7.5) < 1 || Math.abs(y - 7.5) < 1) return "#3f2921";
+    if (d === 1) return "#915639";
+    return on ? (d < 3 ? "#ffb53b" : "#fff3a1") : (d < 3 ? "#58382c" : "#805031");
+  });
+}
+
 const PAINTERS: Record<TileName, (p: Pixels, rand: () => number) => void> = {
   grass_top: paintGrassTop,
   grass_side: (p, r) => paintGrassSide(p, r),
@@ -616,10 +653,46 @@ const PAINTERS: Record<TileName, (p: Pixels, rand: () => number) => void> = {
   redstone_torch_on: (p) => paintRedstoneTorch(p, true),
   redstone_torch_off: (p) => paintRedstoneTorch(p, false),
   lever: paintLever,
+  piston_case: (p, r) => p.fill((x, y) => {
+    const u = Math.min(x, 15 - x), v = Math.min(y, 15 - y);
+    if (!u || !v) return "#35333b";
+    if (u <= 3 && v <= 3) return u === 2 && v === 2 ? "#4c4946" : "#e4c283";
+    if (u === 2 || v === 2) return "#93979e";
+    if (u === 4 || v === 4) return "#4e4844";
+    return r() < 0.5 ? "#777379" : "#65656d";
+  }),
+  sticky_case: (p, r) => {
+    PAINTERS.piston_case(p, r);
+    for (let x = 4; x < 12; x++) {
+      p.set(x, 2, "#abe666"); p.set(x, 13, "#7fb340");
+      p.set(2, x, "#7fb340"); p.set(13, x, "#abe666");
+    }
+  },
+  piston_face: (p, r) => paintPiston(p, r, false),
+  piston_sticky: (p, r) => paintPiston(p, r, true),
+  piston_socket: p => p.fill((x, y) => Math.min(x, y, 15 - x, 15 - y) < 3 ? "#777982" : "#322c29"),
+  piston_rod: p => p.fill((x, y) => (x + y) % 4 === 0 ? "#a57b43" : "#ce9b56"),
+  repeater: p => p.fill((x, y) => {
+    const u = Math.abs(x - 7.5);
+    if (u > 6 || y < 2 || y > 13) return "#706c6a";
+    if (u <= 1 || (y >= 4 && y <= 7 && u < y - 2)) return "#b32b1d";
+    return "#d9cdb5";
+  }),
+  redstone_block: (p, r) => p.fill((x, y) => {
+    const d = Math.min(x, y, 15 - x, 15 - y);
+    return d === 0 ? "#840d20" : d === 1 ? "#ff6552" : r() < 0.45 ? "#c21c26" : "#df2928";
+  }),
+  lamp_off: p => paintLamp(p, false),
+  lamp_on: p => paintLamp(p, true),
+  signal_on: p => p.fill(() => "#ff492c"),
+  signal_off: p => p.fill(() => "#692325"),
   door_wood_lower: (p, r) => paintDoor(p, r, false, false),
   door_wood_upper: (p, r) => paintDoor(p, r, false, true),
   door_iron_lower: (p, r) => paintDoor(p, r, true, false),
   door_iron_upper: (p, r) => paintDoor(p, r, true, true),
+  tnt_side: (p, r) => paintTnt(p, r, "side"),
+  tnt_top: (p, r) => paintTnt(p, r, "top"),
+  tnt_bottom: (p, r) => paintTnt(p, r, "bottom"),
 };
 
 export interface TextureSet {

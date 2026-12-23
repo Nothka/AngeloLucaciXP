@@ -17,11 +17,11 @@ describe("placement", () => {
     expect(placementFor(B.DIRT, hit(B.TALL_GRASS, 0, 1, 0), 0)).toEqual([{ x: 0, y: 1, z: 0, id: B.DIRT }]);
   });
 
-  it("hangs levers on the clicked wall, not on ceilings", () => {
+  it("hangs levers on the clicked wall or ceiling", () => {
     const plan = placementFor(B.LEVER, hit(B.STONE, 1, 0, 0), 0)!;
     expect(isLever(plan[0].id)).toBe(true);
     expect(switchFace(plan[0].id)).toBe(3); // support lies at -X
-    expect(placementFor(B.LEVER, hit(B.STONE, 0, -1, 0), 0)).toBeNull();
+    expect(supportDir(placementFor(B.LEVER, hit(B.STONE, 0, -1, 0), 0)![0].id)).toEqual([0, 1, 0]);
   });
 
   it("stands torches on floors and hangs them on walls, never on ceilings", () => {
@@ -150,5 +150,39 @@ describe("snow", () => {
     w.setBlock(0, 1, 0, B.AIR);
     expect(w.getBlock(0, 2, 0)).toBe(B.AIR);
     expect(popped).toEqual([B.SNOW_LAYER]);
+  });
+});
+
+describe("mechanisms", () => {
+  it("aims a piston toward the builder and the repeater away", () => {
+    const floor = hit(B.STONE, 0, 1, 0);
+    expect(placementFor(B.PISTON, floor, 0)?.[0].id).toBe(B.PISTON + 4);
+    expect(placementFor(B.STICKY_PISTON, floor, 0, -1.2)?.[0].id).toBe(B.STICKY_PISTON + 2);
+    expect(placementFor(B.PISTON, floor, 0, 1.2)?.[0].id).toBe(B.PISTON + 3);
+    expect(placementFor(B.REPEATER, floor, 0)?.[0].id).toBe(B.REPEATER);
+    expect(placementFor(B.REPEATER, floor, -Math.PI / 2)?.[0].id).toBe(B.REPEATER + 8);
+  });
+
+  it("removes both parts and drops one piston when either part breaks", () => {
+    for (const x of [0, 1]) {
+      const { w, popped } = world();
+      w.setBlock(0, 1, 0, B.EXTENDED_STICKY_PISTON);
+      w.setBlock(1, 1, 0, B.STICKY_PISTON_HEAD);
+      const broken = w.getBlock(x, 1, 0);
+      w.setBlock(x, 1, 0, B.AIR);
+      expect(w.getBlock(1 - x, 1, 0)).toBe(B.AIR);
+      expect([broken, ...popped].flatMap(id => blockDrops(id))).toEqual([{ id: B.STICKY_PISTON, count: 1 }]);
+    }
+  });
+
+  it("crafts the circuit parts in survival", () => {
+    const craft = (grid: number[]) => matchRecipe(grid.map(id => id ? { id, count: 1 } : null), Math.sqrt(grid.length));
+    const p = B.PLANKS, c = B.COBBLESTONE, r = I.REDSTONE, t = B.REDSTONE_TORCH, s = B.STONE;
+    expect(craft([p,p,p,c,I.IRON_INGOT,c,c,r,c])?.id).toBe(B.PISTON);
+    expect(craft([I.CLAY_BALL,0,B.PISTON,0])?.id).toBe(B.STICKY_PISTON);
+    expect(craft([t,r,t,s,s,s,0,0,0])?.id).toBe(B.REPEATER);
+    expect(craft([0,r,0,r,B.GLASS,r,0,r,0])?.id).toBe(B.REDSTONE_LAMP);
+    expect(craft(Array(9).fill(r))?.id).toBe(B.REDSTONE_BLOCK);
+    expect(craft([B.REDSTONE_BLOCK,0,0,0])).toEqual({ id: r, count: 9 });
   });
 });

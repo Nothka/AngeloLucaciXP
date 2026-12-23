@@ -4,6 +4,8 @@ export interface Settings {
   sensitivity: number;
   masterVolume: number;
   musicVolume: number;
+  ambienceVolume: number;
+  trailMap: boolean;
   showFps: boolean;
   viewBobbing: boolean;
   clouds: boolean;
@@ -21,6 +23,8 @@ export const DEFAULT_SETTINGS: Settings = {
   sensitivity: 100,
   masterVolume: 80,
   musicVolume: 50,
+  ambienceVolume: 65,
+  trailMap: false,
   showFps: false,
   viewBobbing: true,
   clouds: true,

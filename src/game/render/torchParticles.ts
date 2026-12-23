@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { ATTACH_DIRS, B, isLitRedstoneTorch, isWallTorch, wallTorchFace } from "../world/blocks";
 
-const MAX = 600;
+const MAX = 1200;
 /** Torches farther than this make no particles (like other small effects). */
 export const TORCH_FX_RANGE = 16;
 
@@ -14,8 +14,8 @@ interface Particle {
   alpha: number;
 }
 
-/** True for blocks with a live flame on top: torches and lit redstone torches, standing or on a wall. */
-export const hasFlame = (id: number) => id === B.TORCH || (isWallTorch(id) && id < B.REDSTONE_WALL_TORCH) || isLitRedstoneTorch(id);
+/** True for blocks with a live flame: torches and lit redstone torches (standing or on a wall), and fire. */
+export const hasFlame = (id: number) => id === B.TORCH || (isWallTorch(id) && id < B.REDSTONE_WALL_TORCH) || isLitRedstoneTorch(id) || id === B.FIRE;
 
 /** Where the flame sits inside the block: on top of the stick, or at the tip of a torch leaning off a wall. */
 export function flameTip(id: number, x: number, y: number, z: number): [number, number, number] {
@@ -87,6 +87,15 @@ export class TorchParticles {
   private emit(id: number, x: number, y: number, z: number) {
     const [fx, fy, fz] = flameTip(id, x, y, z);
     const j = () => (Math.random() - 0.5) * 0.04;
+    if (id === B.FIRE) {
+      // Big dark smoke rolling off a fire.
+      const grey = 0.12 + Math.random() * 0.15;
+      this.spawn({
+        x: x + 0.2 + Math.random() * 0.6, y: y + 0.8, z: z + 0.2 + Math.random() * 0.6, vx: j() * 4, vy: 0.9 + Math.random() * 0.4, vz: j() * 4,
+        life: 1.2 + Math.random() * 0.8, size0: 0.12, size1: 0.3, r: grey, g: grey, b: grey, alpha: 0.6,
+      });
+      return;
+    }
     if (isLitRedstoneTorch(id)) {
       this.spawn({ x: fx + j() * 3, y: fy + 0.02, z: fz + j() * 3, vy: 0.08, life: 0.6 + Math.random() * 0.4, size0: 0.05, size1: 0.02, r: 1, g: 0.12, b: 0.06 });
       return;
@@ -98,6 +107,21 @@ export class TorchParticles {
       x: fx + j(), y: fy + 0.08, z: fz + j(), vx: j() * 2, vy: 0.55 + Math.random() * 0.25, vz: j() * 2,
       life: 0.9 + Math.random() * 0.7, size0: 0.04, size1: 0.09, r: grey, g: grey, b: grey, alpha: 0.45,
     });
+  }
+
+  /** An explosion: a ball of grey-white smoke puffs blowing outward from (x, y, z). */
+  burst(x: number, y: number, z: number, power: number) {
+    for (let i = 0; i < 56; i++) {
+      const a = Math.random() * Math.PI * 2, u = Math.random() * 2 - 1, s = Math.sqrt(1 - u * u);
+      const dx = s * Math.cos(a), dy = u, dz = s * Math.sin(a);
+      const r = Math.random() * power * 0.6;
+      const speed = 0.5 + Math.random() * 2.5;
+      const shade = 0.6 + Math.random() * 0.35;
+      this.spawn({
+        x: x + dx * r, y: y + dy * r, z: z + dz * r, vx: dx * speed, vy: dy * speed + 0.6, vz: dz * speed,
+        life: 0.5 + Math.random() * 0.7, size0: 0.4 + Math.random() * 0.5, size1: 1.2 + Math.random() * 1.2, r: shade, g: shade, b: shade, alpha: 0.85,
+      });
+    }
   }
 
   /** `torches` are the flame-bearing blocks to consider; only those near `eye` emit. */

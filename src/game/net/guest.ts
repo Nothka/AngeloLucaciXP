@@ -186,6 +186,12 @@ export class GuestNet {
       case "kill":
         this.game?.creditKill(m.type, m.hostile, m.weapon);
         break;
+      case "tnt":
+        if ([...m.p, ...m.v, m.fuse].every(Number.isFinite)) this.game?.tntShown(new THREE.Vector3(...m.p), new THREE.Vector3(...m.v), Math.min(10, m.fuse));
+        break;
+      case "boom":
+        if ([...m.p, m.power].every(Number.isFinite)) this.game?.explosionShown(m.p[0], m.p[1], m.p[2], m.power);
+        break;
     }
   }
 
@@ -214,6 +220,10 @@ export class GuestNet {
 
   shoot(from: THREE.Vector3, vel: THREE.Vector3, damage: number, pickup: boolean, item = 0) {
     this.peer.send({ t: "shoot", a: [from.x, from.y, from.z, vel.x, vel.y, vel.z], damage, pickup, item });
+  }
+
+  ignite(x: number, y: number, z: number) {
+    this.peer.send({ t: "ignite", p: [x, y, z] });
   }
 
   furnaceOpen(p: [number, number, number]) {

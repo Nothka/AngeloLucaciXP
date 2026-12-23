@@ -54,18 +54,26 @@ const shaped: ShapedRecipe[] = [
     { pattern: ["III", "I I", "I I"], key: { I: m }, result: { id: legs, count: 1 } },
     { pattern: ["I I", "I I"], key: { I: m }, result: { id: boots, count: 1 } },
   ]),
-  // Redstone components.
+  // Redstone components. Clay supplies the adhesive in Blockvale.
+  { pattern: ["PPP", "CIC", "CRC"], key: { P: B.PLANKS, C: B.COBBLESTONE, I: I.IRON_INGOT, R: I.REDSTONE }, result: { id: B.PISTON, count: 1 } },
+  { pattern: ["C", "P"], key: { C: I.CLAY_BALL, P: B.PISTON }, result: { id: B.STICKY_PISTON, count: 1 } },
+  { pattern: ["TRT", "SSS"], key: { T: B.REDSTONE_TORCH, R: I.REDSTONE, S: B.STONE }, result: { id: B.REPEATER, count: 1 } },
+  { pattern: ["RRR", "RRR", "RRR"], key: { R: I.REDSTONE }, result: { id: B.REDSTONE_BLOCK, count: 1 } },
+  { pattern: [" R ", "RGR", " R "], key: { R: I.REDSTONE, G: B.GLASS }, result: { id: B.REDSTONE_LAMP, count: 1 } },
   { pattern: ["R", "S"], key: { R: I.REDSTONE, S: I.STICK }, result: { id: B.REDSTONE_TORCH, count: 1 } },
   { pattern: ["S", "C"], key: { S: I.STICK, C: B.COBBLESTONE }, result: { id: B.LEVER, count: 1 } },
   { pattern: ["SS"], key: { S: B.STONE }, result: { id: B.PRESSURE_PLATE, count: 1 } },
+  { pattern: ["GSG", "SGS", "GSG"], key: { G: I.GUNPOWDER, S: B.SAND }, result: { id: B.TNT, count: 1 } },
 ];
 
 const shapeless: ShapelessRecipe[] = [
+  { ingredients: [B.REDSTONE_BLOCK], result: { id: I.REDSTONE, count: 9 } },
   { ingredients: [B.LOG], result: { id: B.PLANKS, count: 4 } },
   { ingredients: [B.BIRCH_LOG], result: { id: B.PLANKS, count: 4 } },
   { ingredients: [B.SPRUCE_LOG], result: { id: B.PLANKS, count: 4 } },
   { ingredients: [B.JUNGLE_LOG], result: { id: B.PLANKS, count: 4 } },
   { ingredients: [B.STONE], result: { id: B.BUTTON, count: 1 } },
+  { ingredients: [I.IRON_INGOT, I.FLINT], result: { id: I.FLINT_AND_STEEL, count: 1 } },
   // Old saves: loose wool becomes a block.
   { ingredients: [I.WOOL], result: { id: B.WOOL_WHITE, count: 1 } },
 ];

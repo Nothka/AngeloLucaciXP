@@ -13,6 +13,13 @@ export class Input {
   mouseDY = 0;
   wheel = 0;
   locked = false;
+  /** A browser can refuse pointer lock even after a click. IJKL opts into keyboard aiming. */
+  keyboardLook = false;
+
+  get active() {
+    return this.locked || this.keyboardLook;
+  }
+
   /** False while a menu owns the keyboard; game keys are then ignored. */
   captureKeys = false;
   onLockChange: ((locked: boolean) => void) | null = null;
@@ -68,7 +75,7 @@ export class Input {
       this.mouseDY += e.movementY;
     });
     on(document, "mousedown", (e) => {
-      if (!this.locked) return;
+      if (!this.locked && !(this.keyboardLook && e.target === this.element)) return;
       let button = e.button;
       // macOS convention: Control-click is the secondary click.
       if (IS_MAC && button === 0 && e.ctrlKey) {
@@ -88,7 +95,7 @@ export class Input {
       this.buttons.delete(e.button);
     });
     on(document, "wheel", (e) => {
-      if (!this.locked) return;
+      if (!this.active) return;
       this.wheel += Math.sign(e.deltaY);
     }, { passive: true });
     on(document, "contextmenu", (e) => e.preventDefault());
@@ -96,6 +103,7 @@ export class Input {
       const locked = document.pointerLockElement === this.element;
       if (locked === this.locked) return;
       this.locked = locked;
+      this.keyboardLook = false;
       if (!locked) {
         this.buttons.clear();
         this.keys.clear();
@@ -130,6 +138,11 @@ export class Input {
   }
 
   exitLock() {
+    if (this.keyboardLook) {
+      this.keyboardLook = false;
+      this.buttons.clear();
+      this.keys.clear();
+    }
     if (document.pointerLockElement) document.exitPointerLock();
   }
 

@@ -20,6 +20,7 @@ export interface MenuHost {
   cloudStatus?(): string;
   quitGame(): void;
   resume(): void;
+  toggleFullscreen(): void;
   saveAndQuit(): void;
   gameMode(): GameMode | null;
   respawn(): void;
@@ -301,7 +302,7 @@ export class Menus {
   showOptions(back: () => void, inGame = false) {
     const s = this.host.settings;
     const apply = () => this.host.applySettings();
-    const toggle = (label: string, key: "showFps" | "viewBobbing" | "clouds" | "mobs") => {
+    const toggle = (label: string, key: "showFps" | "viewBobbing" | "clouds" | "mobs" | "trailMap") => {
       const b = button("", () => {
         s[key] = !s[key];
         render();
@@ -317,6 +318,8 @@ export class Menus {
       slider(10, 200, 1, s.sensitivity, (v) => `Sensitivity: ${v}%`, (v) => { s.sensitivity = v; apply(); }),
       slider(0, 100, 1, s.masterVolume, (v) => `Master Volume: ${v === 0 ? "OFF" : v + "%"}`, (v) => { s.masterVolume = v; apply(); }),
       slider(0, 100, 1, s.musicVolume, (v) => `Music: ${v === 0 ? "OFF" : v + "%"}`, (v) => { s.musicVolume = v; apply(); }),
+      slider(0, 100, 1, s.ambienceVolume, (v) => `Ambience: ${v === 0 ? "OFF" : v + "%"}`, (v) => { s.ambienceVolume = v; apply(); }),
+      toggle("Trail Map", "trailMap"),
       toggle("Show FPS", "showFps"),
       toggle("View Bobbing", "viewBobbing"),
       toggle("Clouds", "clouds"),
@@ -345,6 +348,7 @@ export class Menus {
   showControls(back: () => void, inGame = false) {
     const rows: [string, string][] = [
       ["Move", "W A S D"],
+      ["Look", "Mouse or I J K L at start"],
       ["Jump / Swim up", "Space"],
       ["Sneak / Fly down", "Shift"],
       ["Sprint", IS_MAC ? "Option or double-tap W" : "Alt or double-tap W"],
@@ -356,10 +360,13 @@ export class Menus {
       ["Drop item", "Q"],
       ["Hotbar", "1-9, mouse wheel"],
       ["Chat / Commands", "T or /"],
+      ["Trail map", "M"],
+      ["Set / Clear camp", "B / Shift+B"],
       ["Hide HUD / Debug", "F1 / F3"],
       ["Pause", "Esc"],
+      ["Fullscreen", "F"],
     ];
-    const table = h("div", { style: `display:grid;grid-template-columns:${px(120)} ${px(150)};gap:${px(5)} ${px(10)}` });
+    const table = h("div.bv-control-table");
     for (const [a, b] of rows) {
       table.append(h("div.bv-text", { style: "color:#c9c5bd;text-align:right" }, a), h("div.bv-text", {}, b));
     }
@@ -386,6 +393,7 @@ export class Menus {
           this.showPause();
         })]),
         button("Options...", () => this.showOptions(() => this.showPause(), true)),
+        button("Fullscreen", () => this.host.toggleFullscreen()),
         ...this.multiplayerButtons(),
       ),
     );

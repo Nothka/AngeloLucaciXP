@@ -23,7 +23,9 @@ export const TILE_NAMES = [
   "wire_cross_0", "wire_cross_1", "wire_cross_2", "wire_cross_3",
   "wire_line_0", "wire_line_1", "wire_line_2", "wire_line_3",
   "redstone_torch_on", "redstone_torch_off", "lever", "door_wood_lower", "door_wood_upper",
-  "door_iron_lower", "door_iron_upper",
+  "door_iron_lower", "door_iron_upper", "tnt_side", "tnt_top", "tnt_bottom",
+  "piston_case", "sticky_case", "piston_face", "piston_sticky", "piston_socket", "piston_rod",
+  "repeater", "redstone_block", "lamp_off", "lamp_on", "signal_on", "signal_off",
 ] as const;
 
 export type TileName = (typeof TILE_NAMES)[number];
@@ -112,6 +114,23 @@ export enum B {
   SNOW_LAYER = 146,
   /** Farmland with water nearby: darker, and the only soil crops grow on. */
   FARMLAND_WET = 147,
+  /** Flames (drawn by the fire renderer, not the chunk mesher); they spread and burn things away. */
+  FIRE = 148,
+  TNT = 149,
+  // Six face codes per group, ordered like the mesher (+X, -X, +Y, -Y, +Z, -Z).
+  PISTON = 150,
+  STICKY_PISTON = 156,
+  EXTENDED_PISTON = 162,
+  EXTENDED_STICKY_PISTON = 168,
+  PISTON_HEAD = 174,
+  STICKY_PISTON_HEAD = 180,
+  // Four directions, four delays and a power bit.
+  REPEATER = 186,
+  REDSTONE_BLOCK = 218,
+  REDSTONE_LAMP = 219,
+  REDSTONE_LAMP_ON = 220,
+  CEILING_LEVER = 221,
+  CEILING_LEVER_ON = 222,
 }
 
 export enum I {
@@ -190,6 +209,9 @@ export enum I {
   DIAMOND_CHESTPLATE = 332,
   DIAMOND_LEGGINGS = 333,
   DIAMOND_BOOTS = 334,
+  GUNPOWDER = 335,
+  FLINT_AND_STEEL = 336,
+  ENDER_PEARL = 337,
 }
 
 /** Armor slots, top to bottom. */
@@ -210,10 +232,10 @@ const ARMOR_STATS: Record<ArmorMaterial, { name: string; points: number[]; durab
   diamond: { name: "Diamond", points: [3, 8, 6, 3], durability: [363, 528, 495, 429] },
 };
 
-export type Shape = "none" | "cube" | "cross" | "torch" | "liquid" | "wire" | "lever" | "button" | "plate" | "door" | "layer";
+export type Shape = "none" | "cube" | "cross" | "torch" | "liquid" | "wire" | "lever" | "button" | "plate" | "door" | "layer" | "head" | "repeater";
 export type RenderPass = "opaque" | "cutout" | "water";
 export type ToolType = "pickaxe" | "axe" | "shovel" | "sword" | "hoe";
-export type SoundKind = "grass" | "stone" | "wood" | "sand" | "snow" | "glass" | "cloth" | "none";
+export type SoundKind = "grass" | "dirt" | "gravel" | "leaves" | "stone" | "wood" | "sand" | "snow" | "glass" | "cloth" | "none";
 
 export interface BlockDef {
   id: number;
@@ -250,6 +272,8 @@ export interface BlockDef {
   gravity?: boolean;
   /** No item of its own (crop stages, wire power levels, lit furnace...). */
   noItem?: boolean;
+  /** Explosion resistance when it differs from the hardness (stone, obsidian...). */
+  blast?: number;
 }
 
 const all = (tile: number) => ({ top: tile, bottom: tile, side: tile });
@@ -277,8 +301,8 @@ const define = (id: number, name: string, tiles: BlockDef["tiles"], props: Parti
   if (defs[id].needsTool && !defs[id].minTier) defs[id].minTier = 1;
 };
 
-const plant = { shape: "cross", pass: "cutout", solid: false, opaque: false, lightOpacity: 0, hardness: 0, sound: "grass", needsSupport: true } as const;
-const leaves = { pass: "cutout", opaque: false, lightOpacity: 1, hardness: 0.2, sound: "grass", drop: null, tool: "sword" } as const;
+const plant = { shape: "cross", pass: "cutout", solid: false, opaque: false, lightOpacity: 0, hardness: 0, sound: "leaves", needsSupport: true } as const;
+const leaves = { pass: "cutout", opaque: false, lightOpacity: 1, hardness: 0.2, sound: "leaves", drop: null, tool: "sword" } as const;
 const ore = (minTier: number, hardness = 3) => ({ hardness, tool: "pickaxe" as const, needsTool: true, minTier });
 const fluid = { shape: "liquid", pass: "water", solid: false, opaque: false, lightOpacity: 2, hardness: -1, drop: null, sound: "none", replaceable: true, noItem: true } as const;
 
@@ -288,16 +312,16 @@ define(B.AIR, "Air", all(0), {
 define(B.GRASS, "Grass Block", { top: TILE.grass_top, bottom: TILE.dirt, side: TILE.grass_side }, {
   hardness: 0.6, tool: "shovel", drop: B.DIRT, sound: "grass",
 });
-define(B.DIRT, "Dirt", all(TILE.dirt), { hardness: 0.5, tool: "shovel", sound: "grass" });
-define(B.STONE, "Stone", all(TILE.stone), { hardness: 1.5, tool: "pickaxe", needsTool: true, drop: B.COBBLESTONE });
-define(B.COBBLESTONE, "Cobblestone", all(TILE.cobblestone), { hardness: 2, tool: "pickaxe", needsTool: true });
+define(B.DIRT, "Dirt", all(TILE.dirt), { hardness: 0.5, tool: "shovel", sound: "dirt" });
+define(B.STONE, "Stone", all(TILE.stone), { hardness: 1.5, tool: "pickaxe", needsTool: true, drop: B.COBBLESTONE, blast: 6 });
+define(B.COBBLESTONE, "Cobblestone", all(TILE.cobblestone), { hardness: 2, tool: "pickaxe", needsTool: true, blast: 6 });
 define(B.SAND, "Sand", all(TILE.sand), { hardness: 0.5, tool: "shovel", sound: "sand", gravity: true });
 define(B.SANDSTONE, "Sandstone", { top: TILE.sandstone_top, bottom: TILE.sandstone_bottom, side: TILE.sandstone_side }, {
   hardness: 0.8, tool: "pickaxe", needsTool: true,
 });
 define(B.LOG, "Oak Log", { top: TILE.log_top, bottom: TILE.log_top, side: TILE.log_side }, { hardness: 2, tool: "axe", sound: "wood" });
 define(B.LEAVES, "Oak Leaves", all(TILE.leaves), leaves);
-define(B.PLANKS, "Oak Planks", all(TILE.planks), { hardness: 2, tool: "axe", sound: "wood" });
+define(B.PLANKS, "Oak Planks", all(TILE.planks), { hardness: 2, tool: "axe", sound: "wood", blast: 3 });
 define(B.GLASS, "Glass", all(TILE.glass), { pass: "cutout", opaque: false, lightOpacity: 0, hardness: 0.3, sound: "glass", drop: null });
 define(B.WATER, "Water", all(TILE.water), fluid);
 define(B.COAL_ORE, "Coal Ore", all(TILE.coal_ore), { ...ore(1), drop: I.COAL, xp: [0, 2] });
@@ -321,16 +345,16 @@ define(B.SNOW_LAYER, "Snow", all(TILE.snow), {
 });
 
 // ---- terrain and decoration
-define(B.GRAVEL, "Gravel", all(TILE.gravel), { hardness: 0.6, tool: "shovel", sound: "sand", gravity: true });
+define(B.GRAVEL, "Gravel", all(TILE.gravel), { hardness: 0.6, tool: "shovel", sound: "gravel", gravity: true });
 define(B.BIRCH_LOG, "Birch Log", { top: TILE.birch_log_top, bottom: TILE.birch_log_top, side: TILE.birch_log_side }, { hardness: 2, tool: "axe", sound: "wood" });
 define(B.BIRCH_LEAVES, "Birch Leaves", all(TILE.birch_leaves), leaves);
 define(B.SPRUCE_LOG, "Spruce Log", { top: TILE.spruce_log_top, bottom: TILE.spruce_log_top, side: TILE.spruce_log_side }, { hardness: 2, tool: "axe", sound: "wood" });
 define(B.SPRUCE_LEAVES, "Spruce Leaves", all(TILE.spruce_leaves), leaves);
 define(B.JUNGLE_LOG, "Jungle Log", { top: TILE.jungle_log_top, bottom: TILE.jungle_log_top, side: TILE.jungle_log_side }, { hardness: 2, tool: "axe", sound: "wood" });
 define(B.JUNGLE_LEAVES, "Jungle Leaves", all(TILE.jungle_leaves), leaves);
-define(B.CLAY, "Clay", all(TILE.clay), { hardness: 0.6, tool: "shovel", sound: "grass", drop: I.CLAY_BALL, dropCount: [4, 4] });
-define(B.OBSIDIAN, "Obsidian", all(TILE.obsidian), { hardness: 50, tool: "pickaxe", needsTool: true, minTier: 4 });
-define(B.BRICKS, "Bricks", all(TILE.bricks), { hardness: 2, tool: "pickaxe", needsTool: true });
+define(B.CLAY, "Clay", all(TILE.clay), { hardness: 0.6, tool: "shovel", sound: "dirt", drop: I.CLAY_BALL, dropCount: [4, 4] });
+define(B.OBSIDIAN, "Obsidian", all(TILE.obsidian), { hardness: 50, tool: "pickaxe", needsTool: true, minTier: 4, blast: 1200 });
+define(B.BRICKS, "Bricks", all(TILE.bricks), { hardness: 2, tool: "pickaxe", needsTool: true, blast: 6 });
 define(B.ICE, "Ice", all(TILE.ice), { hardness: 0.5, tool: "pickaxe", sound: "glass", drop: null, lightOpacity: 2 });
 const WOOL: [number, string, TileName][] = [
   [B.WOOL_WHITE, "White Wool", "wool_white"], [B.WOOL_BLACK, "Black Wool", "wool_black"],
@@ -353,8 +377,8 @@ define(B.FURNACE, "Furnace", { top: TILE.furnace_top, bottom: TILE.furnace_top, 
 define(B.FURNACE_LIT, "Lit Furnace", { top: TILE.furnace_top, bottom: TILE.furnace_top, side: TILE.furnace_side, front: TILE.furnace_front_lit }, {
   hardness: 3.5, tool: "pickaxe", needsTool: true, emit: 13, drop: B.FURNACE, noItem: true,
 });
-define(B.FARMLAND, "Farmland", { top: TILE.farmland, bottom: TILE.dirt, side: TILE.dirt }, { hardness: 0.6, tool: "shovel", sound: "grass", drop: B.DIRT, noItem: true });
-define(B.FARMLAND_WET, "Moist Farmland", { top: TILE.farmland_wet, bottom: TILE.dirt, side: TILE.dirt }, { hardness: 0.6, tool: "shovel", sound: "grass", drop: B.DIRT, noItem: true });
+define(B.FARMLAND, "Farmland", { top: TILE.farmland, bottom: TILE.dirt, side: TILE.dirt }, { hardness: 0.6, tool: "shovel", sound: "dirt", drop: B.DIRT, noItem: true });
+define(B.FARMLAND_WET, "Moist Farmland", { top: TILE.farmland_wet, bottom: TILE.dirt, side: TILE.dirt }, { hardness: 0.6, tool: "shovel", sound: "dirt", drop: B.DIRT, noItem: true });
 for (let s = 0; s < 8; s++) {
   define(B.WHEAT_0 + s, `Wheat (stage ${s})`, all(TILE.wheat_0 + s), { ...plant, drop: null, noItem: true });
 }
@@ -398,6 +422,47 @@ for (let i = 0; i < 16; i++) {
   define(B.IRON_DOOR + i, "Iron Door", all(upper ? TILE.door_iron_upper : TILE.door_iron_lower), { ...door, hardness: 5, tool: "pickaxe", needsTool: true, sound: "stone", drop: upper ? null : I.IRON_DOOR });
 }
 
+define(B.FIRE, "Fire", all(TILE.torch), {
+  shape: "none", pass: "cutout", solid: false, opaque: false, lightOpacity: 0, emit: 15, hardness: 0, drop: null,
+  sound: "none", replaceable: true, noItem: true,
+});
+define(B.TNT, "TNT", { top: TILE.tnt_top, bottom: TILE.tnt_bottom, side: TILE.tnt_side }, { hardness: 0, sound: "grass" });
+
+export const FACES: [number, number, number][] = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+export const HORIZONTAL = [5, 0, 4, 1]; // north, east, south, west
+export const isPiston = (id: number) => id >= B.PISTON && id < B.PISTON_HEAD;
+export const isPistonHead = (id: number) => id >= B.PISTON_HEAD && id < B.REPEATER;
+export const pistonFace = (id: number) => (id - B.PISTON) % 6;
+export const isSticky = (id: number) => Math.floor((id - B.PISTON) / 6) % 2 === 1;
+export const isExtended = (id: number) => isPiston(id) && id >= B.EXTENDED_PISTON;
+export const isRepeater = (id: number) => id >= B.REPEATER && id < B.REDSTONE_BLOCK;
+export const repeaterFace = (id: number) => HORIZONTAL[(id - B.REPEATER) >> 3];
+export const repeaterDelay = (id: number) => 1 + (((id - B.REPEATER) >> 1) & 3);
+export const repeaterOn = (id: number) => isRepeater(id) && (id & 1) === 1;
+export const isLamp = (id: number) => id === B.REDSTONE_LAMP || id === B.REDSTONE_LAMP_ON;
+
+for (let id = B.PISTON; id < B.REPEATER; id++) {
+  const sticky = isSticky(id), head = isPistonHead(id);
+  const base = sticky ? B.STICKY_PISTON : B.PISTON;
+  const front = isExtended(id) ? TILE.piston_socket : sticky ? TILE.piston_sticky : TILE.piston_face;
+  define(id, head ? "Piston Head" : sticky ? "Sticky Piston" : "Piston", { ...all(sticky ? TILE.sticky_case : TILE.piston_case), front }, {
+    shape: head ? "head" : "cube", opaque: !head, lightOpacity: head ? 0 : 15,
+    tool: "pickaxe", hardness: 1.5, drop: head ? null : base, noItem: id !== base,
+  });
+}
+for (let id = B.REPEATER; id < B.REDSTONE_BLOCK; id++) {
+  define(id, "Redstone Repeater", all(TILE.repeater), {
+    shape: "repeater", pass: "cutout", solid: false, opaque: false, lightOpacity: 0,
+    hardness: 0, needsSupport: true, drop: B.REPEATER, noItem: id !== B.REPEATER,
+  });
+}
+define(B.REDSTONE_BLOCK, "Redstone Block", all(TILE.redstone_block), { hardness: 5, tool: "pickaxe", needsTool: true });
+define(B.REDSTONE_LAMP, "Redstone Lamp", all(TILE.lamp_off), { hardness: 0.4, sound: "glass" });
+define(B.REDSTONE_LAMP_ON, "Redstone Lamp", all(TILE.lamp_on), { hardness: 0.4, sound: "glass", emit: 15, drop: B.REDSTONE_LAMP, noItem: true });
+for (const id of [B.CEILING_LEVER, B.CEILING_LEVER_ON]) {
+  define(id, "Lever", defs[B.LEVER].tiles, { ...defs[B.LEVER], id, noItem: true });
+}
+
 // ---- water: source, seven flowing levels and falling water
 const FLOW_IDS = [0, B.WATER_FLOW_1, B.WATER_FLOW_2, B.WATER_FLOW_3, B.WATER_FLOW_4, B.WATER_FLOW_5, B.WATER_FLOW_6, B.WATER_FLOW_7];
 for (let l = 1; l <= 7; l++) define(FLOW_IDS[l], `Flowing Water (${l})`, all(TILE.water), fluid);
@@ -411,7 +476,7 @@ export const IS_OPAQUE = new Uint8Array(256);
 export const IS_SOLID = new Uint8Array(256);
 export const LIGHT_OPACITY = new Uint8Array(256);
 export const EMIT = new Uint8Array(256);
-/** 0 none, 1 cube, 2 cross, 3 torch, 4 liquid, 5 wire, 6 lever, 7 button, 8 plate, 9 door */
+/** 0 none, 1 cube, 2 cross, 3 torch, 4 liquid, 5 wire, 6 lever, 7 button, 8 plate, 9 door, 10 layer, 11 piston head, 12 repeater */
 export const SHAPE_CODE = new Uint8Array(256);
 export const PASS_CODE = new Uint8Array(256); // 0 opaque, 1 cutout, 2 water
 export const TILE_TOP = new Uint8Array(256);
@@ -431,6 +496,12 @@ for (let l = 1; l <= 7; l++) FLUID_LEVEL[FLOW_IDS[l]] = l;
 export const waterBlock = (level: number) => (level <= 0 ? B.AIR : level === 8 ? B.WATER : level >= 9 ? B.WATER_FALLING : FLOW_IDS[level]);
 export const isWater = (id: number) => FLUID_LEVEL[id] > 0;
 export const isWaterSource = (id: number) => id === B.WATER;
+/** How well a block stands up to explosions (Minecraft's blast resistance); unbreakable blocks and water stop them. */
+export const blastResistance = (id: number) => {
+  const def = defs[id];
+  if (!def) return 0;
+  return def.blast ?? (def.hardness < 0 ? Infinity : def.hardness);
+};
 
 /**
  * Height of a water surface in 1/16 block units: sources and level 7 sit at
@@ -445,7 +516,7 @@ export function waterHeight16(id: number, above: number): number {
   return Math.max(2, Math.round((16 * (l + 1)) / 9));
 }
 
-const SHAPES: Shape[] = ["none", "cube", "cross", "torch", "liquid", "wire", "lever", "button", "plate", "door", "layer"];
+const SHAPES: Shape[] = ["none", "cube", "cross", "torch", "liquid", "wire", "lever", "button", "plate", "door", "layer", "head", "repeater"];
 const PASSES: RenderPass[] = ["opaque", "cutout", "water"];
 for (const def of defs) {
   if (!def) continue;
@@ -470,16 +541,18 @@ export const wireBlock = (power: number) => B.WIRE_0 + Math.max(0, Math.min(15, 
 export const isWheat = (id: number) => id >= B.WHEAT_0 && id <= B.WHEAT_7;
 export const wheatStage = (id: number) => id - B.WHEAT_0;
 
-/** Face a lever/button is attached by: 0 = floor, 1 = wall at -Z, 2 = +Z, 3 = -X, 4 = +X. */
+/** Switch support: 0 floor, 1..4 walls (-Z, +Z, -X, +X). Only levers support 5 (ceiling). */
 export type AttachFace = 0 | 1 | 2 | 3 | 4;
-export const isLever = (id: number) => id >= B.LEVER && id < B.LEVER + 10;
+const ceilingLever = (id: number) => id === B.CEILING_LEVER || id === B.CEILING_LEVER_ON;
+export const isLever = (id: number) => (id >= B.LEVER && id < B.LEVER + 10) || ceilingLever(id);
 export const isButton = (id: number) => id >= B.BUTTON && id < B.BUTTON + 10;
-export const switchFace = (id: number) => (((isLever(id) ? id - B.LEVER : id - B.BUTTON) >> 1) as AttachFace);
-export const switchOn = (id: number) => ((isLever(id) ? id - B.LEVER : id - B.BUTTON) & 1) === 1;
-export const leverBlock = (face: AttachFace, on: boolean) => B.LEVER + face * 2 + (on ? 1 : 0);
+export const buttonFace = (id: number) => ((id - B.BUTTON) >> 1) as AttachFace;
+export const switchFace = (id: number) => ceilingLever(id) ? 5 : isButton(id) ? buttonFace(id) : ((id - B.LEVER) >> 1) as AttachFace;
+export const switchOn = (id: number) => (id & 1) === 0; // Every switch has an odd off id and an even on id.
+export const leverBlock = (face: AttachFace | 5, on: boolean) => (face === 5 ? B.CEILING_LEVER : B.LEVER + face * 2) + Number(on);
 export const buttonBlock = (face: AttachFace, on: boolean) => B.BUTTON + face * 2 + (on ? 1 : 0);
 /** Direction from a lever/button cell to the block it hangs on. */
-export const ATTACH_DIRS: [number, number, number][] = [[0, -1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
+export const ATTACH_DIRS: [number, number, number][] = [[0, -1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0], [0, 1, 0]];
 
 export const isDoor = (id: number) => id >= B.WOODEN_DOOR && id < B.IRON_DOOR + 16;
 export const isIronDoor = (id: number) => id >= B.IRON_DOOR && id < B.IRON_DOOR + 16;
@@ -585,6 +658,9 @@ item(I.BONE, "Bone");
 item(I.STRING, "String");
 item(I.ARROW, "Arrow");
 item(I.FLINT, "Flint");
+item(I.GUNPOWDER, "Gunpowder");
+item(I.FLINT_AND_STEEL, "Flint and Steel", { maxStack: 1, durability: 64 });
+item(I.ENDER_PEARL, "Void Pearl", { maxStack: 16 });
 item(I.BOW, "Bow", { maxStack: 1, bow: true, durability: 384, damage: 1 });
 for (const [material, ids] of Object.entries(ARMOR_IDS) as [ArmorMaterial, readonly number[]][]) {
   const { name, points, durability } = ARMOR_STATS[material];
@@ -666,10 +742,11 @@ const ALIASES: Record<string, number> = {
   raw_beef: I.RAW_MEAT, porkchop: I.RAW_PORKCHOP, chicken: I.RAW_CHICKEN, fish: I.RAW_FISH, cod: I.RAW_FISH,
   seeds: I.SEEDS, wheat_seeds: I.SEEDS, lapis: I.LAPIS, lapis_lazuli: I.LAPIS, log: B.LOG, planks: B.PLANKS,
   leaves: B.LEAVES, oak_leaves: B.LEAVES, torch: B.TORCH, water: I.WATER_BUCKET, gold: I.GOLD_INGOT, iron: I.IRON_INGOT,
+  repeater: B.REPEATER, lamp: B.REDSTONE_LAMP, block_of_redstone: B.REDSTONE_BLOCK,
   stone_button: B.BUTTON, button: B.BUTTON, lever: B.LEVER, pressure_plate: B.PRESSURE_PLATE, door: I.WOODEN_DOOR,
   oak_door: I.WOODEN_DOOR, gold_pickaxe: I.GOLDEN_PICKAXE, gold_sword: I.GOLDEN_SWORD, gold_axe: I.GOLDEN_AXE,
   gold_shovel: I.GOLDEN_SHOVEL, gold_hoe: I.GOLDEN_HOE, gold_helmet: I.GOLDEN_HELMET, gold_chestplate: I.GOLDEN_CHESTPLATE,
-  gold_leggings: I.GOLDEN_LEGGINGS, gold_boots: I.GOLDEN_BOOTS,
+  gold_leggings: I.GOLDEN_LEGGINGS, gold_boots: I.GOLDEN_BOOTS, ender_pearl: I.ENDER_PEARL, lighter: I.FLINT_AND_STEEL,
 };
 export function itemByKey(key: string): number | null {
   const k = key.toLowerCase().replace(/^minecraft:/, "");
@@ -687,12 +764,13 @@ export const CREATIVE_ITEMS: number[] = [
   B.WOOL_WHITE, B.WOOL_LIGHT_GRAY, B.WOOL_GRAY, B.WOOL_BLACK, B.WOOL_BROWN, B.WOOL_PINK, B.CRAFTING_TABLE, B.FURNACE, B.TORCH,
   // Ores and minerals
   B.COAL_ORE, B.IRON_ORE, B.GOLD_ORE, B.DIAMOND_ORE, B.LAPIS_ORE, B.REDSTONE_ORE, I.COAL, I.IRON_INGOT, I.GOLD_INGOT,
-  I.DIAMOND, I.LAPIS, I.REDSTONE, I.CLAY_BALL, I.BRICK, I.FLINT, I.STICK, I.STRING, I.FEATHER,
+  I.DIAMOND, I.LAPIS, I.CLAY_BALL, I.BRICK, I.FLINT, I.STICK, I.STRING, I.FEATHER, I.GUNPOWDER, I.ENDER_PEARL, B.TNT,
   // Redstone
+  I.REDSTONE, B.REDSTONE_BLOCK, B.REPEATER, B.REDSTONE_LAMP, B.PISTON, B.STICKY_PISTON,
   B.REDSTONE_TORCH, B.LEVER, B.BUTTON, B.PRESSURE_PLATE, I.WOODEN_DOOR, I.IRON_DOOR, I.BONE, I.BUCKET, I.WATER_BUCKET, I.MILK_BUCKET,
   // Tools and weapons
   ...(["wooden", "stone", "iron", "golden", "diamond"] as ToolMaterial[]).flatMap((m) => [TOOL_IDS[m].pickaxe, TOOL_IDS[m].shovel, TOOL_IDS[m].axe, TOOL_IDS[m].hoe, TOOL_IDS[m].sword]),
-  I.BOW, I.ARROW, I.FISHING_ROD, ...ARMOR_IDS.iron, ...ARMOR_IDS.golden, ...ARMOR_IDS.diamond,
+  I.BOW, I.ARROW, I.FISHING_ROD, I.FLINT_AND_STEEL, ...ARMOR_IDS.iron, ...ARMOR_IDS.golden, ...ARMOR_IDS.diamond,
   // Food and farming
   I.SEEDS, I.WHEAT, I.BREAD, I.APPLE, I.RAW_PORKCHOP, I.COOKED_PORKCHOP, I.RAW_MEAT, I.STEAK, I.RAW_CHICKEN,
   I.COOKED_CHICKEN, I.RAW_FISH, I.COOKED_FISH, I.EGG, I.SNOWBALL,

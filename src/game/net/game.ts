@@ -4,6 +4,7 @@ import type { EntityManager } from "../entities/entityManager";
 import type { DropManager } from "../entities/drops";
 import type { XpOrbManager } from "../entities/xpOrbs";
 import type { ProjectileManager } from "../entities/projectiles";
+import type * as THREE from "three";
 import type { FurnaceRegistry, FurnaceState } from "../world/furnaces";
 import type { Mob } from "../entities/mob";
 import type { NetPlayerState, PlayerSave } from "./protocol";
@@ -31,6 +32,8 @@ export interface NetGame {
   // Host: things guests ask for.
   /** A guest fed one of our mobs: does it take the food? */
   feedFromGuest(mob: Mob, item: number): boolean;
+  /** A guest lit the TNT block at (x, y, z). */
+  igniteTnt(x: number, y: number, z: number): void;
   /** Keep a friend's progress with the world, and find it again when they come back. */
   saveGuest(id: string, name: string, p: PlayerSave): void;
   guestSave(id: string, name: string): PlayerSave | null;
@@ -41,7 +44,10 @@ export interface NetGame {
   creditKill(type: string, hostile: boolean, weapon: number): void;
 
   // Guest: things the host tells us.
-  hurtPlayer(amount: number, cause: "mob" | "arrow", fromX: number, fromZ: number): void;
+  hurtPlayer(amount: number, cause: "mob" | "arrow" | "explosion", fromX: number, fromZ: number): void;
+  /** Lit TNT and explosions in the host's world, to show. */
+  tntShown(pos: THREE.Vector3, vel: THREE.Vector3, fuse: number): void;
+  explosionShown(x: number, y: number, z: number, power: number): void;
   receiveItem(item: number, count: number, wear?: number): void;
   receiveXp(points: number): void;
   /** The host says the mob took our food: use one up. */
